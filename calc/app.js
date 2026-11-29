@@ -33,8 +33,8 @@
   const FEE_DEFAULTS = { aster: 0.05, hyperliquid: 0.045, binance: 0.05, mexc: 0.02 };
   const PLATFORM_NAME = { aster: 'Aster', hyperliquid: 'Hyperliquid', binance: 'Binance', mexc: 'MEXC' };
   const PLATFORMS = ['aster', 'hyperliquid', 'binance', 'mexc'];
-  const UP = '#86e8a8';
-  const DN = '#f6465d';
+  const UP = '#00ff9c';
+  const DN = '#ff4d6a';
   const ORANGE = '#fb923c';
 
   const NAMES = {
@@ -146,7 +146,7 @@
   window.__tdChartReady = function () { return chartReady; };
   let obRaw = { bids: [], asks: [] }, tape = [], obGroup = 0, obTab = 'book', obRaf = 0, obSteps = [];
   const DRAW_KEY = 'td-calc-draw-v1';
-  const DRAW_COLORS = ['#3b8aff', '#86e8a8', '#f6465d', '#fbbf24', '#ffffff', '#c084fc'];
+  const DRAW_COLORS = ['#4ea2ff', '#00ff9c', '#ff4d6a', '#fbbf24', '#ffffff', '#b18cff'];
   const focused = new Set();
 
   const state = {
@@ -1702,7 +1702,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129p';
+    return (m && m[1]) || '20261129q';
   })();
   const featureWait = {};
   function loadScript(src) {
@@ -2139,20 +2139,20 @@
   }
   function chartOptions() {
     return {
-      layout: { background: { color: '#000000' }, textColor: '#8a8a8a', fontSize: 11 },
+      layout: { background: { color: '#0b0b0f' }, textColor: '#8a8a9a', fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" },
       grid: {
         vertLines: { visible: false },
-        horzLines: { color: '#222222', style: 2, visible: true }
+        horzLines: { color: '#1c1c28', style: 2, visible: true }
       },
-      rightPriceScale: { borderColor: '#1a1a1a', scaleMargins: { top: 0.08, bottom: 0.12 } },
+      rightPriceScale: { borderColor: '#1c1c28', scaleMargins: { top: 0.08, bottom: 0.12 } },
       timeScale: {
-        borderColor: '#1a1a1a', timeVisible: true, secondsVisible: state.tf === '1m',
+        borderColor: '#1c1c28', timeVisible: true, secondsVisible: state.tf === '1m',
         barSpacing: 8, minBarSpacing: 0.25, rightOffset: 6
       },
       crosshair: {
         mode: (window.LightweightCharts && LightweightCharts.CrosshairMode && LightweightCharts.CrosshairMode.Normal) || 0,
-        vertLine: { color: '#333', labelBackgroundColor: '#222' },
-        horzLine: { color: '#333', labelBackgroundColor: '#222' }
+        vertLine: { color: '#2a2a3a', labelBackgroundColor: '#14141c' },
+        horzLine: { color: '#2a2a3a', labelBackgroundColor: '#14141c' }
       },
       localization: {
         locale: 'en-GB',
@@ -5112,7 +5112,7 @@
         const x = (f.t ? xAtTime(f.t) : null), y = yAt(f.px);
         if (x == null || y == null) return;
         const up = (f.side === 'buy' || f.side === 'B' || f.side === 'long');
-        const col = f.color || (up ? '#86e8a8' : '#f6465d');
+        const col = f.color || (up ? '#00ff9c' : '#ff4d6a');
         const dy = up ? 7 : -7;
         svg += '<polygon points="' + x + ',' + (y + dy) + ' ' + (x - 5) + ',' + y + ' ' + (x + 5) + ',' + y + '" fill="' + col + '"/>';
       });
@@ -5175,7 +5175,7 @@
     const rx = Math.min(x1, x2), ry = Math.min(y1, y2);
     const rw = Math.max(1, Math.abs(x2 - x1)), rh = Math.max(1, Math.abs(y2 - y1));
     const st = measureRangeStats(m);
-    const col = st.up ? '#2962FF' : '#F23645';
+    const col = st.up ? '#00ff9c' : '#ff4d6a';
     const fill = st.up ? 'rgba(41,98,255,0.2)' : 'rgba(242,54,69,0.2)';
     const midX = rx + rw / 2, midY = ry + rh / 2;
     let s = '<defs><marker id="measArrV" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">' +

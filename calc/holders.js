@@ -267,11 +267,11 @@
   }
 
   function fngColor(n) {
-    if (n <= 25) return '#f6465d';
+    if (n <= 25) return '#ff4d6a';
     if (n <= 45) return '#fb923c';
     if (n <= 55) return '#fbbf24';
     if (n <= 75) return '#a3e635';
-    return '#86e8a8';
+    return '#00ff9c';
   }
   function renderFng() {
     var box = $('holdFngBody');

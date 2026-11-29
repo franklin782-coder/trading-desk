@@ -363,7 +363,7 @@
           ctx.fillStyle = '#f87171';
           ctx.textAlign = 'left';
           ctx.fillText(fmtVol(cell.s), x + 2, yy + yh / 2);
-          ctx.fillStyle = '#86e8a8';
+          ctx.fillStyle = '#00ff9c';
           ctx.textAlign = 'right';
           ctx.fillText(fmtVol(cell.b), x + cw - 2, yy + yh / 2);
         }

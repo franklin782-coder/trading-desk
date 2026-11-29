@@ -189,7 +189,7 @@
     var span = (max - min) || 0.01;
     var first = Number(hist[0].p), last = Number(hist[hist.length - 1].p);
     up = last >= first;
-    col = up ? '#86e8a8' : '#F23645';
+    col = up ? '#00ff9c' : '#ff4d6a';
     d = '';
     var n = hist.length;
     for (i = 0; i < n; i++) {
