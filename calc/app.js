@@ -14,8 +14,10 @@
   const TFS = ['1m', '5m', '15m', '1h', '4h', '1d'];
   const TF_LABEL = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1D' };
   const TF_MS = { '1m': 60e3, '5m': 5 * 60e3, '15m': 15 * 60e3, '1h': 3600e3, '4h': 4 * 3600e3, '1d': 86400e3 };
-  /* Initial window per TF. 1m is at least 7 days (multiple API pages; HL caps a snapshot at 5000 candles). */
+  /* Initial window per TF (legacy, used only as a fallback). First paint fetches TF_INIT_BARS and backfills on scroll. */
   const TF_INIT_MS = { '1m': 7 * 86400e3, '5m': 14 * 86400e3, '15m': 30 * 86400e3, '1h': 90 * 86400e3, '4h': 365 * 86400e3, '1d': 2000 * 86400e3 };
+  const TF_INIT_BARS = 400;
+  const BAR_CACHE_MAX = 80;
   const HL_CANDLE_CAP = 5000;
   const ASTER_KLINE_LIMIT = 1500;
   const ASTER_API = 'https://fapi.asterdex.com/fapi/v1';
@@ -137,6 +139,11 @@
   let drawTool = 'cursor', drawColor = '#3b8aff', drawings = {}, selectedDraw = null, drawUndo = {};
   let measure = null, crosshair = null, longPressTimer = 0, chartPanOff = false, pendingTrend = null, suppressChartMenu = 0;
   let histLoading = false, histEOF = false, histGen = 0;
+  let barCache = new Map();
+  let liveChartKey = '';
+  let chartAbort = null, chartRangeBound = false, prefetchTimer = 0;
+  let chartReady = { seq: 0, coin: '', tf: '', bars: 0, cached: false, loading: false };
+  window.__tdChartReady = function () { return chartReady; };
   let obRaw = { bids: [], asks: [] }, tape = [], obGroup = 0, obTab = 'book', obRaf = 0, obSteps = [];
   const DRAW_KEY = 'td-calc-draw-v1';
   const DRAW_COLORS = ['#3b8aff', '#86e8a8', '#f6465d', '#fbbf24', '#ffffff', '#c084fc'];
@@ -565,14 +572,13 @@
     const c = currentCoin();
     const key = state.platform + ':' + c.id;
     const px = displayPx(c.id);
-    const price = (px > 0) ? fmtPrice(px, false) : '';
+    const price = (px > 0) ? fmtPrice(px, false, c) : '';
     const next = price
       ? (price + ' | ' + c.name + ' (' + tabVenueTag(c) + ') | Trading Desk')
       : (c.name + ' (' + tabVenueTag(c) + ') | Trading Desk');
     const now = Date.now();
     const switched = key !== tabTitleKey;
     if (!switched && next === tabTitleLast) return;
-    if (!switched && now - tabTitleAt < 1000) return;
     tabTitleKey = key;
     tabTitleAt = now;
     tabTitleLast = next;
@@ -1049,12 +1055,13 @@
     return map[raw] || map[short] || map['xyz:' + short] || map['xyz:xyz:' + short] || null;
   }
 
-  async function hlInfo(body) {
+  async function hlInfo(body, signal) {
     const r = await fetch(HL_INFO, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      cache: 'no-store'
+      cache: 'no-store',
+      signal: signal || undefined
     });
     if (!r.ok) throw new Error('hl ' + r.status);
     return r.json();
@@ -1212,7 +1219,7 @@
     return hlDexCache.list;
   }
   async function fetchHlMap(force) {
-    if (!force && hlCache.map && (Date.now() - hlCache.at) < 15000) return hlCache.map;
+    if (!force && hlCache.map && (Date.now() - hlCache.at) < 60 * 1000) return hlCache.map;
     const dexes = await listHlDexes();
     const pairs = await Promise.all(dexes.map((d) =>
       hlInfo(d.name ? { type: 'metaAndAssetCtxs', dex: d.name } : { type: 'metaAndAssetCtxs' }).catch(function () { return null; })
@@ -1230,7 +1237,7 @@
       if (!c.hl) return;
       const row = hlTickerRow(map, c);
       if (row && row.max > 0) c.hl.max = row.max;
-      if (row) {
+      if (row && isHl()) {
         liveMeta[c.id] = Object.assign({}, liveMeta[c.id], row);
         if (row.prevDay > 0 && row.px > 0) dayChange[c.id] = ((row.px / row.prevDay) - 1) * 100;
       }
@@ -1524,8 +1531,17 @@
     const c = coin || currentCoin();
     if (isHl()) {
       try {
-        const map = await fetchHlMap(true);
-        const row = hlTickerRow(map, c);
+        let map = (hlCache.map && (Date.now() - hlCache.at) < 60 * 1000) ? hlCache.map : null;
+        let row = map ? hlTickerRow(map, c) : null;
+        if (!row) {
+          const dex = c.hl && c.hl.dex;
+          const pair = await hlInfo(dex ? { type: 'metaAndAssetCtxs', dex: dex } : { type: 'metaAndAssetCtxs' });
+          const part = ingestHl(pair, dex);
+          if (hlCache.map) Object.assign(hlCache.map, part);
+          else hlCache = { at: Date.now(), map: part };
+          applyHlTiers(pair, dex);
+          row = hlTickerRow(hlCache.map || part, c);
+        }
         if (row) {
           setMeta(c.id, row);
           if (row.trade > 0) return row.trade;
@@ -1592,7 +1608,7 @@
 
   async function refreshDayChange() {
     try {
-      if (isHl()) await fetchHlMap(true);
+      if (isHl()) await fetchHlMap(false);
       else if (isBinance()) {
         const c = currentCoin();
         if (c.binance && c.binance.symbol) await refreshBinanceStats(c.binance.symbol, c.id).catch(function () {});
@@ -1618,20 +1634,13 @@
     const prev = state.view;
     state.view = name;
     document.body.classList.toggle('view-info', name === 'info');
-    document.body.classList.toggle('view-holders', name === 'holders');
     const tradeNav = $('deskNavTrade');
     const infoBtn = $('btnDeskInfo');
-    const holdBtn = $('btnDeskHolders');
-    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info' && name !== 'holders');
+    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info');
     if (infoBtn) infoBtn.classList.toggle('on', name === 'info');
-    if (holdBtn) holdBtn.classList.toggle('on', name === 'holders');
     if (window.TDInfo) {
       if (name === 'info') TDInfo.show();
       else if (prev === 'info') TDInfo.hide();
-    }
-    if (window.TDHolders) {
-      if (name === 'holders') TDHolders.show();
-      else if (prev === 'holders') TDHolders.hide();
     }
     if (isDesktop()) {
       if (name === 'calc') setRightTab('calc');
@@ -1644,8 +1653,8 @@
       renderAccount();
       return;
     }
-    ['markets', 'asset', 'positions', 'calc', 'info', 'holders'].forEach((v) => {
-      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo', holders: 'screenHolders' };
+    ['markets', 'asset', 'positions', 'calc', 'info'].forEach((v) => {
+      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo' };
       const el = $(map[v]);
       if (el) el.classList.toggle('on', v === name);
     });
@@ -1699,7 +1708,6 @@
     saveCalc();
     setView('asset');
     renderAll();
-    if (window.TDHolders) TDHolders.setCoin(id);
     refreshPrice({ fillEntry: true, quiet: true });
     if (coin.aster && coin.aster.symbol && state.platform === 'aster') refreshAsterOi(coin.aster.symbol, coin.id).catch(function () {});
     if (isBinance() && coin.binance && coin.binance.symbol) refreshBinanceStats(coin.binance.symbol, coin.id).catch(function () {});
@@ -2125,11 +2133,14 @@
     const end = Date.now();
     const start = end - Math.max((TF_MS[tf] || 60e3) * 240, 30 * 60e3);
     let recent = [];
+    const gen = histGen;
+    const signal = chartAbort && chartAbort.signal;
     try {
-      if (useBinanceChart(c)) recent = await fetchBinanceKlines(c.binance.symbol, tf, end, 500);
-      else if (useAsterChart(c)) recent = await fetchAsterKlines(c.aster.symbol, tf, end, 500);
-      else recent = await fetchHlKlines(c.hl && c.hl.coin, tf, start, end);
+      if (useBinanceChart(c)) recent = await fetchBinanceKlines(c.binance.symbol, tf, end, 500, signal);
+      else if (useAsterChart(c)) recent = await fetchAsterKlines(c.aster.symbol, tf, end, 500, signal);
+      else recent = await fetchHlKlines(c.hl && c.hl.coin, tf, start, end, signal);
     } catch (e) { return; }
+    if (gen !== histGen) return;
     recent = normalizeBars(recent, tf);
     if (!recent.length) return;
     let logical = null;
@@ -2157,30 +2168,106 @@
     }
     bars = merged;
     series.setData(bars);
+    putBarCache(barCacheKey(c, tf), bars);
     refreshTradeMarkers();
     if (logical) {
       try { chart.timeScale().setVisibleLogicalRange(logical); } catch (e) { /* */ }
     }
   }
-  async function loadChart() {
+  function barCacheKey(c, tf, plat) {
+    c = c || currentCoin();
+    tf = tf || state.tf;
+    plat = plat || state.platform;
+    if (plat === 'binance' && c.binance && c.binance.symbol) return 'bn|' + c.binance.symbol + '|' + tf;
+    if (plat === 'aster' && c.aster && c.aster.symbol) return 'as|' + c.aster.symbol + '|' + tf;
+    if (plat === 'mexc' && c.mexc && c.mexc.symbol) return 'mx|' + c.mexc.symbol + '|' + tf;
+    return 'hl|' + ((c.hl && c.hl.coin) || c.id) + '|' + tf;
+  }
+  function putBarCache(key, data) {
+    if (!key || !data || !data.length) return;
+    if (barCache.has(key)) barCache.delete(key);
+    barCache.set(key, { bars: data.slice(), at: Date.now() });
+    while (barCache.size > BAR_CACHE_MAX) {
+      const first = barCache.keys().next().value;
+      barCache.delete(first);
+    }
+  }
+  function getBarCache(key) {
+    const hit = barCache.get(key);
+    if (hit && hit.bars && hit.bars.length) {
+      barCache.delete(key);
+      barCache.set(key, hit);
+      return hit;
+    }
+    return null;
+  }
+  function stashCurrentBars() {
+    if (bars && bars.length && liveChartKey) putBarCache(liveChartKey, bars);
+  }
+  function newChartSignal() {
+    if (chartAbort) try { chartAbort.abort(); } catch (e) { /* */ }
+    chartAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    return chartAbort && chartAbort.signal;
+  }
+  function isAbortErr(e) {
+    return !!(e && (e.name === 'AbortError' || e.code === 20));
+  }
+  async function fetchInitialBars(c, tf, signal) {
+    c = c || currentCoin();
+    tf = tf || state.tf;
+    const end = Date.now();
+    const limit = TF_INIT_BARS;
+    const start = end - (TF_MS[tf] || 60e3) * limit;
+    if (state.platform === 'binance' && c.binance && c.binance.symbol)
+      return fetchBinanceKlines(c.binance.symbol, tf, end, limit, signal);
+    if (state.platform === 'aster' && c.aster && c.aster.symbol)
+      return fetchAsterKlines(c.aster.symbol, tf, end, Math.min(limit, ASTER_KLINE_LIMIT), signal);
+    if (state.platform === 'mexc') throw new Error('mexc-cors');
+    return fetchHlKlines(c.hl && c.hl.coin, tf, start, end, signal);
+  }
+  async function fetchRecentBars(c, tf, signal) {
+    c = c || currentCoin();
+    tf = tf || state.tf;
+    const end = Date.now();
+    const limit = 300;
+    const start = end - (TF_MS[tf] || 60e3) * limit;
+    if (state.platform === 'binance' && c.binance && c.binance.symbol)
+      return fetchBinanceKlines(c.binance.symbol, tf, end, limit, signal);
+    if (state.platform === 'aster' && c.aster && c.aster.symbol)
+      return fetchAsterKlines(c.aster.symbol, tf, end, Math.min(limit, ASTER_KLINE_LIMIT), signal);
+    if (state.platform === 'mexc') return [];
+    return fetchHlKlines(c.hl && c.hl.coin, tf, start, end, signal);
+  }
+  function mergeBars(existing, incoming, tf) {
+    const map = new Map();
+    (existing || []).forEach((b) => map.set(b.time, b));
+    (incoming || []).forEach((b) => {
+      const prev = map.get(b.time);
+      if (!prev) map.set(b.time, b);
+      else map.set(b.time, {
+        time: b.time,
+        open: prev.open,
+        high: Math.max(prev.high, b.high),
+        low: Math.min(prev.low, b.low),
+        close: b.close,
+        vol: b.vol || prev.vol || 0,
+        quote: b.quote || prev.quote || 0
+      });
+    });
+    return normalizeBars(Array.from(map.values()), tf);
+  }
+  function ensureChart(c) {
     const host = $('chart');
-    if (!host) return;
-    const c = currentCoin();
-    histGen += 1;
-    const gen = histGen;
-    pendingTick = null;
-    histLoading = false;
-    histEOF = false;
+    if (!host) return false;
     if (!window.LightweightCharts) {
       host.innerHTML = '<div style="padding:20px;color:#8a8a8a">Chart library failed to load.</div>';
-      return;
+      return false;
     }
-    if (chart) {
-      try { chart.remove(); } catch (e) { /* */ }
-      chart = series = null;
+    host.querySelectorAll('.chart-empty').forEach(function (el) { el.remove(); });
+    if (chart && series) {
+      applySeriesPriceFormat();
+      return true;
     }
-    hideTradeTip(true);
-    tradeMarks = [];
     host.innerHTML = '';
     chart = LightweightCharts.createChart(host, Object.assign({ width: host.clientWidth, height: host.clientHeight }, chartOptions()));
     series = chart.addCandlestickSeries(Object.assign({}, candleStyle(), { priceFormat: { type: 'price', precision: marketPriceDecimals(c), minMove: priceMinMove(c) } }));
@@ -2192,46 +2279,152 @@
       maybeLoadOlder(range);
     });
     chart.subscribeCrosshairMove(function (param) { onTradeTipCrosshair(param); });
-    bars = [];
-    const end = Date.now();
-    const want = end - (TF_INIT_MS[state.tf] || 7 * 86400e3);
-    try {
-      if (useBinanceChart(c)) bars = await fetchCandlePages(state.tf, want, end, function (startMs, endMs) {
-        return fetchBinanceKlines(c.binance.symbol, state.tf, endMs, 1500);
-      });
-      else if (useAsterChart(c)) bars = await fetchCandlePages(state.tf, want, end, function (startMs, endMs) {
-        return fetchAsterKlines(c.aster.symbol, state.tf, endMs, ASTER_KLINE_LIMIT);
-      });
-      else if (isMexc()) { bars = []; throw new Error('mexc-cors'); }
-      else bars = await fetchCandlePages(state.tf, want, end, function (startMs, endMs) {
-        return fetchHlKlines(c.hl && c.hl.coin, state.tf, startMs, endMs);
-      });
-      if (gen !== histGen) return;
-      bars = normalizeBars(bars, state.tf);
-      series.setData(bars);
-      applySeriesPriceFormat();
-      refreshTradeMarkers();
-      sizeChart();
-      showRecentBars();
-      /* Re-apply once layout/width is final so the first paint is not one candle
-         with a stuck price scale. Never call this again after the user zooms. */
+    chartRangeBound = true;
+    return true;
+  }
+  function paintBars(list, opts) {
+    bars = list || [];
+    try { series.setData(bars); } catch (e) { /* */ }
+    applySeriesPriceFormat();
+    refreshTradeMarkers();
+    sizeChart();
+    if (!opts || opts.fit !== false) showRecentBars();
+    if (bars.length && bars[bars.length - 1].close > 0) {
+      const close = bars[bars.length - 1].close;
+      state.livePrice = close;
+      setMeta(currentCoin().id, { trade: close, px: close });
+    }
+    if (bars.length) {
+      chartReady = {
+        seq: (chartReady.seq || 0) + 1,
+        coin: state.coin,
+        tf: state.tf,
+        bars: bars.length,
+        cached: !!(opts && opts.cached),
+        loading: false,
+        t: Date.now()
+      };
+    }
+  }
+  function schedulePrefetch() {
+    if (prefetchTimer) clearTimeout(prefetchTimer);
+    prefetchTimer = setTimeout(runPrefetch, 700);
+  }
+  async function runPrefetch() {
+    prefetchTimer = 0;
+    const plat = state.platform;
+    if (plat === 'mexc') return;
+    const tf = state.tf;
+    const cur = currentCoin();
+    const jobs = [];
+    const seen = {};
+    function add(c, t) {
+      if (!c || !t) return;
+      const key = barCacheKey(c, t, plat);
+      if (seen[key] || getBarCache(key)) return;
+      seen[key] = 1;
+      jobs.push({ c: c, tf: t, key: key });
+    }
+    TFS.forEach(function (t) { add(cur, t); });
+    let n = 0;
+    const favs = isHl()
+      ? Array.from(loadHlFavs())
+      : COINS.filter(function (x) { return coinAvailable(x); }).slice(0, 12).map(function (x) { return x.id; });
+    favs.forEach(function (id) {
+      if (id === cur.id || n >= 8) return;
+      const c = COIN_BY_ID[id];
+      if (!c || !coinAvailable(c, plat)) return;
+      add(c, tf);
+      n += 1;
+    });
+    let i = 0;
+    async function worker() {
+      while (i < jobs.length) {
+        const job = jobs[i++];
+        if (state.platform !== plat) return;
+        if (getBarCache(job.key)) continue;
+        try {
+          const data = await fetchInitialBars(job.c, job.tf);
+          if (state.platform !== plat) return;
+          if (data && data.length) putBarCache(job.key, data);
+        } catch (e) { /* */ }
+      }
+    }
+    await Promise.all([worker(), worker()]);
+  }
+  async function loadChart() {
+    const host = $('chart');
+    if (!host) return;
+    const c = currentCoin();
+    stashCurrentBars();
+    histGen += 1;
+    const gen = histGen;
+    const signal = newChartSignal();
+    pendingTick = null;
+    histLoading = false;
+    histEOF = false;
+    closeLiveWs();
+    if (!ensureChart(c)) return;
+    applySeriesPriceFormat();
+    hideTradeTip(true);
+    tradeMarks = [];
+    const key = barCacheKey(c, state.tf);
+    const cached = getBarCache(key);
+    let usedCache = false;
+    chartReady.loading = true;
+    chartReady.coin = c.id;
+    chartReady.tf = state.tf;
+    liveChartKey = key;
+    if (cached) {
+      usedCache = true;
+      paintBars(cached.bars.slice(), { fit: true, cached: true });
       requestAnimationFrame(function () {
         if (gen !== histGen) return;
         sizeChart();
         showRecentBars();
         try { if (chart) chart.priceScale('right').applyOptions({ autoScale: true }); } catch (e) { /* */ }
       });
-      if (bars.length && bars[bars.length - 1].close > 0) {
-        const close = bars[bars.length - 1].close;
-        state.livePrice = close;
-        setMeta(c.id, { trade: close, px: close });
-      }
-    } catch (e) {
-      if (gen !== histGen) return;
+      subscribeLive();
+      renderOverlay(); renderDrawings(); renderSessionMarks();
+      refreshTradeMarkers();
+      renderLiveSrc();
+      renderAssetHead();
+    } else {
       bars = [];
-      try { series.setData([]); } catch (err) { /* */ }
-      host.insertAdjacentHTML('beforeend', '<div class="chart-empty">' + chartEmptyMsg(c, e) + '</div>');
+      try { series.setData([]); } catch (e) { /* */ }
     }
+    try {
+      const incoming = usedCache
+        ? await fetchRecentBars(c, state.tf, signal)
+        : await fetchInitialBars(c, state.tf, signal);
+      if (gen !== histGen) return;
+      const fresh = normalizeBars(incoming, state.tf);
+      let logical = null;
+      if (usedCache) {
+        try { logical = chart.timeScale().getVisibleLogicalRange(); } catch (e) { /* */ }
+      }
+      paintBars(usedCache ? mergeBars(bars, fresh, state.tf) : fresh, { fit: !usedCache });
+      if (usedCache && logical) {
+        try { chart.timeScale().setVisibleLogicalRange(logical); } catch (e) { /* */ }
+      }
+      if (!usedCache) {
+        requestAnimationFrame(function () {
+          if (gen !== histGen) return;
+          sizeChart();
+          showRecentBars();
+          try { if (chart) chart.priceScale('right').applyOptions({ autoScale: true }); } catch (e) { /* */ }
+        });
+      }
+      putBarCache(key, bars);
+    } catch (e) {
+      if (gen !== histGen || isAbortErr(e)) return;
+      if (!usedCache) {
+        bars = [];
+        try { series.setData([]); } catch (err) { /* */ }
+        host.insertAdjacentHTML('beforeend', '<div class="chart-empty">' + chartEmptyMsg(c, e) + '</div>');
+      }
+    }
+    if (gen !== histGen) return;
     subscribeLive();
     renderOverlay();
     renderDrawings();
@@ -2239,6 +2432,7 @@
     refreshTradeMarkers();
     renderLiveSrc();
     renderAssetHead();
+    schedulePrefetch();
   }
   async function fetchCandlePages(tf, wantStartMs, endMs, fetchPage) {
     let end = endMs || Date.now();
@@ -2267,12 +2461,14 @@
     const tf = state.tf;
     const c = currentCoin();
     let more = [];
+    const signal = chartAbort && chartAbort.signal;
     try {
-      if (useBinanceChart(c)) more = await fetchBinanceKlines(c.binance.symbol, tf, endMs, 1500);
-      else if (useAsterChart(c)) more = await fetchAsterKlines(c.aster.symbol, tf, endMs, ASTER_KLINE_LIMIT);
-      else more = await fetchHlKlines(c.hl && c.hl.coin, tf, endMs - (TF_MS[tf] || 60e3) * HL_CANDLE_CAP, endMs);
-    } catch (e) { more = []; }
+      if (useBinanceChart(c)) more = await fetchBinanceKlines(c.binance.symbol, tf, endMs, 1500, signal);
+      else if (useAsterChart(c)) more = await fetchAsterKlines(c.aster.symbol, tf, endMs, ASTER_KLINE_LIMIT, signal);
+      else more = await fetchHlKlines(c.hl && c.hl.coin, tf, endMs - (TF_MS[tf] || 60e3) * HL_CANDLE_CAP, endMs, signal);
+    } catch (e) { more = isAbortErr(e) ? null : []; }
     if (gen !== histGen) { histLoading = false; return; }
+    if (!more) { histLoading = false; return; }
     more = normalizeBars(more, tf).filter((b) => b.time < oldest);
     if (!more.length) { histEOF = true; histLoading = false; return; }
     let logical = null;
@@ -2280,6 +2476,7 @@
     const added = more.length;
     bars = normalizeBars(more.concat(bars), tf);
     series.setData(bars);
+    putBarCache(barCacheKey(c, tf), bars);
     refreshTradeMarkers();
     if (logical) {
       try {
@@ -3606,11 +3803,11 @@
       return extra;
     } catch (e) { return null; }
   }
-  async function fetchBinanceKlines(symbol, tf, endMs, limit) {
+  async function fetchBinanceKlines(symbol, tf, endMs, limit, signal) {
     const interval = tf === '1d' ? '1d' : tf;
     let url = BINANCE_API + '/klines?symbol=' + encodeURIComponent(symbol) + '&interval=' + interval + '&limit=' + (limit || 1500);
     if (endMs) url += '&endTime=' + Math.floor(endMs);
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await fetch(url, { cache: 'no-store', signal: signal || undefined });
     if (!r.ok) throw new Error('klines ' + r.status);
     const raw = await r.json();
     const list = (Array.isArray(raw) ? raw : []).map((row) => ({
@@ -3839,19 +4036,19 @@
     el.className = 'live-src' + (age < 2500 ? ' on' : connected || age < 8000 ? ' stale' : ' off');
   }
 
-  async function fetchHlKlines(coin, tf, startMs, endMs) {
+  async function fetchHlKlines(coin, tf, startMs, endMs, signal) {
     if (!coin) return [];
     const end = endMs || Date.now();
     const start = startMs || (end - (TF_MS[tf] || 60e3) * HL_CANDLE_CAP);
-    const raw = await hlInfo({ type: 'candleSnapshot', req: { coin: coin, interval: tf, startTime: start, endTime: end } });
+    const raw = await hlInfo({ type: 'candleSnapshot', req: { coin: coin, interval: tf, startTime: start, endTime: end } }, signal);
     return normalizeBars(raw, tf);
   }
 
-  async function fetchAsterKlines(symbol, tf, endMs, limit) {
+  async function fetchAsterKlines(symbol, tf, endMs, limit, signal) {
     const interval = tf === '1d' ? '1d' : tf;
     let url = ASTER_API + '/klines?symbol=' + encodeURIComponent(symbol) + '&interval=' + interval + '&limit=' + (limit || ASTER_KLINE_LIMIT);
     if (endMs) url += '&endTime=' + Math.floor(endMs);
-    const r = await fetch(url, { cache: 'no-store' });
+    const r = await fetch(url, { cache: 'no-store', signal: signal || undefined });
     if (!r.ok) throw new Error('klines ' + r.status);
     const raw = await r.json();
     const list = (Array.isArray(raw) ? raw : []).map((row) => ({
@@ -4108,6 +4305,7 @@
       fillBarGap(bar.time);
       bars.push(bar);
       series.update(bar);
+      stashCurrentBars();
     }
   }
 
@@ -4544,23 +4742,6 @@
     });
     if (measure && measure.a && measure.b) svg += measureSvg(measure, w, h);
     let extra = '';
-    if (window.TDHolders && typeof TDHolders.chartItems === 'function') {
-      const items = TDHolders.chartItems(currentCoin()) || {};
-      (items.entries || []).forEach(function (e) {
-        const y = yAt(e.px);
-        if (y == null) return;
-        svg += '<line class="wal-mark" x1="0" y1="' + y + '" x2="' + (w - 48) + '" y2="' + y + '" stroke="' + e.color + '" stroke-width="1.2" stroke-dasharray="4 3"/>';
-        extra += '<div class="wal-lab" style="top:' + y + 'px;background:' + e.color + '">' + e.label + ' · ' + (e.side || '') + ' @ ' + fmtPrice(e.px, false, currentCoin()) + '</div>';
-      });
-      (items.fills || []).forEach(function (f) {
-        const x = (f.t ? xAtTime(f.t) : null), y = yAt(f.px);
-        if (x == null || y == null) return;
-        const up = (f.side === 'buy' || f.side === 'B' || f.side === 'long');
-        const col = f.color || (up ? '#86e8a8' : '#f6465d');
-        const dy = up ? 7 : -7;
-        svg += '<polygon points="' + x + ',' + (y + dy) + ' ' + (x - 5) + ',' + y + ' ' + (x + 5) + ',' + y + '" fill="' + col + '"/>';
-      });
-    }
     svg += '</svg>';
     if (measure && measure.a && measure.b) extra += measureLabelHtml(measure, w, h);
     host.innerHTML = svg + extra;
@@ -5240,17 +5421,8 @@
         coins: COINS.map((c) => ({ id: c.id, label: c.label || c.id, hl: c.hl || null }))
       });
     }
-    if (window.TDHolders) {
-      TDHolders.init({
-        getCoin: function () { return currentCoin(); },
-        toast: toast,
-        onChartChange: function () { renderDrawings(); renderOverlay(); }
-      });
-    }
     if ($('btnDeskInfo')) $('btnDeskInfo').onclick = () => setView('info');
     if ($('btnInfoClose')) $('btnInfoClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
-    if ($('btnDeskHolders')) $('btnDeskHolders').onclick = () => setView('holders');
-    if ($('btnHoldersClose')) $('btnHoldersClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     syncDesktopLayout();
     renderTf();
     renderAll();
@@ -5258,9 +5430,9 @@
     loadHlFavs();
     refreshAsterBrackets();
     refreshVenueLimits();
-    fetchHlMap(false).catch(function () {});
-    await refreshDayChange();
-    await refreshPrice({ fillEntry: !(state.entry > 0), quiet: true });
+    fetchHlMap(false).then(function () { renderMarkets(); renderAssetHead(); }).catch(function () {});
+    refreshDayChange();
+    refreshPrice({ fillEntry: !(state.entry > 0), quiet: true });
     window.addEventListener('message', onCalcMessage);
     consumeHandoff();
     bindChartUi();
