@@ -215,11 +215,42 @@
     const short = coinShortName(id).replace(/[^A-Za-z0-9._-]/g, '');
     return 'logos/' + (short || id) + '.png';
   }
+  function logoCandidates(id) {
+    const c = COIN_BY_ID[id];
+    const short = coinShortName((c && c.name) || id);
+    const hlCoin = (c && c.hl && c.hl.coin) || id;
+    const out = [];
+    const seen = {};
+    function add(u) {
+      if (!u || seen[u]) return;
+      seen[u] = 1;
+      out.push(u);
+    }
+    add(logoSrc(id));
+    if (short && short !== coinShortName(id)) add('logos/' + short.replace(/[^A-Za-z0-9._-]/g, '') + '.png');
+    add('https://app.hyperliquid.xyz/coins/' + hlCoin + '.svg');
+    if (short && short !== hlCoin) add('https://app.hyperliquid.xyz/coins/' + short + '.svg');
+    if (/^k[A-Z0-9]/.test(short)) add('https://app.hyperliquid.xyz/coins/' + short.slice(1) + '.svg');
+    return out;
+  }
   function logoHtml(id, name) {
     const short = coinShortName(name || id);
     const fb = (short || '•').slice(0, 2).toUpperCase();
-    return '<span class="logo-wrap"><img class="logo" src="' + logoSrc(id) + '" alt="" onerror="this.parentNode.classList.add(&quot;no-img&quot;)"><span class="logo-fb">' + fb + '</span></span>';
+    const srcs = logoCandidates(id);
+    const rest = JSON.stringify(srcs.slice(1)).replace(/"/g, '&quot;');
+    return '<span class="logo-wrap"><img class="logo" src="' + srcs[0] + '" data-alts="' + rest + '" alt="" onerror="window.__tdLogoErr&&window.__tdLogoErr(this)"><span class="logo-fb">' + fb + '</span></span>';
   }
+  window.__tdLogoErr = function (img) {
+    if (!img) return;
+    let rest = [];
+    try { rest = JSON.parse((img.getAttribute('data-alts') || '[]')); } catch (e) { rest = []; }
+    if (rest.length) {
+      img.setAttribute('data-alts', JSON.stringify(rest.slice(1)));
+      img.src = rest[0];
+      return;
+    }
+    if (img.parentNode) img.parentNode.classList.add('no-img');
+  };
   function levMax() {
     const s = coinSpec();
     return (s && s.max) || 10;
@@ -291,16 +322,54 @@
     if (s.includes('.')) s = s.replace(/\.?0+$/, '');
     return (x < 0 ? '-' : '') + s;
   }
-  function fmtPrice(x, withDollar) {
-    if (!isFinite(x) || !(x > 0) && x !== 0) return '—';
-    const d = priceDecimals(x);
+  function resolveCoin(coin) {
+    if (!coin) return currentCoin();
+    if (typeof coin === 'string') return COIN_BY_ID[coin] || currentCoin();
+    return coin;
+  }
+  function marketPriceDecimals(coin, px) {
+    const c = resolveCoin(coin);
+    const price = (px > 0 && isFinite(px)) ? px : (c ? displayPx(c.id) : px);
+    const plat = state.platform;
+    const useHl = plat === 'hyperliquid' || (c && c.hl && !coinSpec(c, plat) && c.hl.szDecimals != null);
+    if ((plat === 'hyperliquid' || useHl) && c && c.hl && c.hl.szDecimals != null) {
+      return Math.max(0, 6 - Number(c.hl.szDecimals));
+    }
+    const spec = c && coinSpec(c);
+    if (spec && spec.tickSize > 0) {
+      const tickDec = Math.round(-Math.log10(spec.tickSize));
+      if (isFinite(tickDec)) return Math.max(0, Math.min(10, tickDec));
+    }
+    return priceDecimals(price);
+  }
+  function priceMinMove(coin, px) {
+    const d = marketPriceDecimals(coin, px);
+    const m = Number((10 ** -d).toFixed(d));
+    return m > 0 ? m : 1;
+  }
+  function applySeriesPriceFormat() {
+    if (!series) return;
+    const c = currentCoin();
+    const px = displayPx(c.id) || (bars && bars.length && bars[bars.length - 1].close) || 0;
+    const d = marketPriceDecimals(c, px);
+    const minMove = priceMinMove(c, px);
+    try { series.applyOptions({ priceFormat: { type: 'price', precision: d, minMove: minMove } }); } catch (e) { /* */ }
+  }
+  function fmtPrice(x, withDollar, coin) {
+    if (!isFinite(x) || (!(x > 0) && x !== 0)) return '—';
+    const d = marketPriceDecimals(coin, x);
     const abs = Math.abs(x);
     const s = abs.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d });
     return (x < 0 ? '−' : '') + (withDollar ? '$' + s : s);
   }
-  function copyPrice(x) {
+  function fmtUsdFull(x) {
+    if (!isFinite(x)) return '—';
+    const body = Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (x < 0 ? '−' : '') + '$' + body;
+  }
+  function copyPrice(x, coin) {
     if (!isFinite(x)) return '';
-    return trimFixed(x, priceDecimals(x));
+    return trimFixed(x, marketPriceDecimals(coin, x));
   }
   function fmtUsd(x, signed) {
     if (!isFinite(x)) return '—';
@@ -453,10 +522,19 @@
     const period = 8 * 3600e3;
     return Math.floor(now / period) * period + period;
   }
+  function showsNyseSession(c) {
+    const k = kindOf(c || currentCoin());
+    return k === 'stock' || k === 'other';
+  }
   function renderSessionPill() {
     const el = $('sessPill');
     const lbl = $('sessLbl');
     if (!el || !lbl) return;
+    if (!showsNyseSession()) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
     const info = sessionInfo(Date.now());
     el.className = 'sess-pill ' + info.id;
     lbl.textContent = info.label + ' · ' + info.nextLabel + ' in ' + fmtCountdown(info.nextAt - Date.now());
@@ -519,7 +597,7 @@
   function renderSessionMarks() {
     const layer = $('sessMarks');
     if (!layer) return;
-    if (!chart || !sessMarksAllowed()) { layer.innerHTML = ''; return; }
+    if (!chart || !sessMarksAllowed() || !showsNyseSession()) { layer.innerHTML = ''; return; }
     let from, to;
     try {
       const vr = chart.timeScale().getVisibleRange();
@@ -1245,7 +1323,7 @@
           '<td><div class="mkt-cell-name">' + logoHtml(c.id, c.name) + '<b>' + c.name + '</b>' +
           '<span class="mkt-badges">' + (max ? '<span class="lev-badge">' + max + 'x</span>' : '') +
           (dex ? '<span class="dex-badge">' + dex + '</span>' : '') + '</span></div></td>' +
-          '<td class="num">' + fmtPrice(row.px, true) + '</td>' +
+          '<td class="num">' + fmtPrice(row.px, true, c) + '</td>' +
           '<td class="num ' + chgClass(row.chg) + '">' + fmtChgPct(row.chg) + '</td>' +
           '<td class="num ' + fundClass(row.fund) + '">' + fmtFundingRate(row.fund) + '</td>' +
           '<td class="num">' + (row.volume > 0 ? fmtCompactUsd(row.volume) : '—') + '</td>' +
@@ -1540,13 +1618,20 @@
     const prev = state.view;
     state.view = name;
     document.body.classList.toggle('view-info', name === 'info');
+    document.body.classList.toggle('view-holders', name === 'holders');
     const tradeNav = $('deskNavTrade');
     const infoBtn = $('btnDeskInfo');
-    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info');
+    const holdBtn = $('btnDeskHolders');
+    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info' && name !== 'holders');
     if (infoBtn) infoBtn.classList.toggle('on', name === 'info');
+    if (holdBtn) holdBtn.classList.toggle('on', name === 'holders');
     if (window.TDInfo) {
       if (name === 'info') TDInfo.show();
       else if (prev === 'info') TDInfo.hide();
+    }
+    if (window.TDHolders) {
+      if (name === 'holders') TDHolders.show();
+      else if (prev === 'holders') TDHolders.hide();
     }
     if (isDesktop()) {
       if (name === 'calc') setRightTab('calc');
@@ -1559,8 +1644,8 @@
       renderAccount();
       return;
     }
-    ['markets', 'asset', 'positions', 'calc', 'info'].forEach((v) => {
-      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo' };
+    ['markets', 'asset', 'positions', 'calc', 'info', 'holders'].forEach((v) => {
+      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo', holders: 'screenHolders' };
       const el = $(map[v]);
       if (el) el.classList.toggle('on', v === name);
     });
@@ -1614,6 +1699,7 @@
     saveCalc();
     setView('asset');
     renderAll();
+    if (window.TDHolders) TDHolders.setCoin(id);
     refreshPrice({ fillEntry: true, quiet: true });
     if (coin.aster && coin.aster.symbol && state.platform === 'aster') refreshAsterOi(coin.aster.symbol, coin.id).catch(function () {});
     if (isBinance() && coin.binance && coin.binance.symbol) refreshBinanceStats(coin.binance.symbol, coin.id).catch(function () {});
@@ -2097,7 +2183,7 @@
     tradeMarks = [];
     host.innerHTML = '';
     chart = LightweightCharts.createChart(host, Object.assign({ width: host.clientWidth, height: host.clientHeight }, chartOptions()));
-    series = chart.addCandlestickSeries(candleStyle());
+    series = chart.addCandlestickSeries(Object.assign({}, candleStyle(), { priceFormat: { type: 'price', precision: marketPriceDecimals(c), minMove: priceMinMove(c) } }));
     bindChartResize();
     sizeChart();
     chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
@@ -2123,6 +2209,7 @@
       if (gen !== histGen) return;
       bars = normalizeBars(bars, state.tf);
       series.setData(bars);
+      applySeriesPriceFormat();
       refreshTradeMarkers();
       sizeChart();
       showRecentBars();
@@ -2493,12 +2580,13 @@
         logoHtml(c.id, c.name) +
         '<div class="mkt-id"><b>' + c.name + '</b><span>' + (NAMES[c.id] || c.name) + '</span></div>' +
         '<div class="mkt-badges"><span class="lev-badge">' + max + 'x</span>' + dex + '</div>' +
-        '<div class="mkt-px"><b>' + fmtPrice(px, true) + '</b><span class="' + chgClass(chg) + '">' + fmtChgPct(chg) + '</span></div>' +
+        '<div class="mkt-px"><b>' + fmtPrice(px, true, c) + '</b><span class="' + chgClass(chg) + '">' + fmtChgPct(chg) + '</span></div>' +
         '</button>';
     });
     list.innerHTML = html || '<div class="pos-empty">' + (onHl ? 'No favorites yet. Search markets (Ctrl+K).' : 'No markets') + '</div>';
   }
 
+  let markTick = { id: '', px: 0, dir: 0 };
   function renderAssetHead() {
     const c = currentCoin();
     const px = displayPx(c.id);
@@ -2506,20 +2594,46 @@
     const meta = liveMeta[c.id] || {};
     if ($('assetName')) $('assetName').textContent = c.name;
     const logo = $('assetLogo');
+    const wrap = $('assetLogoWrap');
+    const fb = $('assetLogoFb');
+    if (fb) fb.textContent = (c.name || c.id || '•').slice(0, 2).toUpperCase();
     if (logo) {
-      logo.onerror = function () { logo.style.visibility = 'hidden'; };
-      logo.style.visibility = '';
-      logo.src = logoSrc(c.id);
+      const srcs = logoCandidates(c.id);
+      let i = 0;
+      if (wrap) wrap.classList.remove('no-img');
+      logo.style.display = '';
       logo.alt = c.name;
+      logo.onerror = function () {
+        i += 1;
+        if (i < srcs.length) logo.src = srcs[i];
+        else if (wrap) wrap.classList.add('no-img');
+      };
+      logo.src = srcs[0] || '';
     }
     if ($('assetLev')) $('assetLev').textContent = levMax() + 'x';
     const xyz = $('assetXyz');
-    if (xyz) xyz.hidden = !(isHl() && c.hl && c.hl.dex === 'xyz');
-    if ($('assetPx')) $('assetPx').textContent = fmtPrice(px, true);
-    if ($('statMark')) $('statMark').textContent = meta.mark > 0 ? fmtPrice(meta.mark, true) : '—';
+    if (xyz) xyz.hidden = !(isHl() && c.hl && c.hl.dex);
+    if (xyz && c.hl && c.hl.dex && c.hl.dex !== 'xyz') xyz.textContent = c.hl.dex;
+    else if (xyz) xyz.textContent = 'xyz';
+    if ($('assetPx')) {
+      $('assetPx').textContent = fmtPrice(px, true, c);
+      $('assetPx').className = 'v ' + chgClass(chg);
+    }
+    const markEl = $('statMark');
+    if (markEl) {
+      const mk = meta.mark > 0 ? meta.mark : 0;
+      markEl.textContent = mk > 0 ? fmtPrice(mk, true, c) : '—';
+      if (markTick.id !== c.id) { markTick = { id: c.id, px: mk, dir: 0 }; }
+      else if (mk > 0 && markTick.px > 0) {
+        if (mk > markTick.px + 1e-12) markTick.dir = 1;
+        else if (mk < markTick.px - 1e-12) markTick.dir = -1;
+        markTick.px = mk;
+      } else if (mk > 0) markTick.px = mk;
+      markEl.className = 'v' + (markTick.dir > 0 ? ' up' : markTick.dir < 0 ? ' dn' : '');
+    }
     if ($('statOracleLab')) $('statOracleLab').textContent = isHl() ? 'Oracle' : 'Index';
     const refPx = isHl() ? meta.oracle : meta.index;
-    if ($('statOracle')) $('statOracle').textContent = refPx > 0 ? fmtPrice(refPx, true) : '—';
+    if ($('statOracle')) $('statOracle').textContent = refPx > 0 ? fmtPrice(refPx, true, c) : '—';
     const chgEl = $('assetChg');
     if (chgEl) {
       let abs = meta.changeAbs;
@@ -2528,12 +2642,12 @@
       const signed = fmtSignedUsdPx(abs);
       if (signed) bits.push(signed);
       bits.push(fmtChgPct(chg));
-      chgEl.textContent = bits.join('  ');
+      chgEl.textContent = bits.join(' / ');
       chgEl.className = 'v ' + chgClass(chg);
     }
-    if ($('statVol')) $('statVol').textContent = meta.volume > 0 ? fmtCompactUsd(meta.volume) : '—';
+    if ($('statVol')) $('statVol').textContent = meta.volume > 0 ? fmtUsdFull(meta.volume) : '—';
     const mark = meta.mark > 0 ? meta.mark : px;
-    if ($('statOi')) $('statOi').textContent = meta.oi > 0 ? fmtCompactUsd(meta.oi * (mark || 0)) : '—';
+    if ($('statOi')) $('statOi').textContent = meta.oi > 0 ? fmtUsdFull(meta.oi * (mark || 0)) : '—';
     tickSessionClocks();
     updateTabTitle();
   }
@@ -4314,18 +4428,13 @@
     const fundTxt = fund == null ? '—' : ((fund * 100).toFixed(4) + '%');
     const apr = fundingApr(fund);
     const fundLine = apr == null ? fundTxt : (fundTxt + '  ·  APR ' + (apr >= 0 ? '+' : '') + apr.toFixed(1) + '%');
-    const px = markOf(c.id);
-    const oiUsd = meta.oi > 0 ? fmtUsd(meta.oi * (px || 0)) : '—';
-    const vol = meta.volume > 0 ? fmtUsd(meta.volume) : '—';
     box.innerHTML = '<h3>Overview</h3>' +
       '<div class="about-blurb' + (more ? '' : ' open') + '" id="aboutBlurb">' + short +
       (more ? '<span class="more">' + more + '</span> <button type="button" class="about-more" id="aboutMore">Show more</button>' : '') +
       '</div>' +
       '<div class="about-chips">' + chips + '</div>' +
       '<div class="about-stats">' +
-      '<div class="row"><span class="k">Open interest</span><span class="v">' + oiUsd + '</span></div>' +
-      '<div class="row"><span class="k">24h volume</span><span class="v">' + vol + '</span></div>' +
-      '<div class="row"><span class="k">Funding</span><span class="v">' + fundLine + '</span></div>' +
+      '<div class="row"><span class="k">Funding / APR</span><span class="v">' + fundLine + '</span></div>' +
       '</div>';
     const moreBtn = $('aboutMore');
     if (moreBtn) moreBtn.onclick = function () {
@@ -4434,8 +4543,25 @@
       }
     });
     if (measure && measure.a && measure.b) svg += measureSvg(measure, w, h);
-    svg += '</svg>';
     let extra = '';
+    if (window.TDHolders && typeof TDHolders.chartItems === 'function') {
+      const items = TDHolders.chartItems(currentCoin()) || {};
+      (items.entries || []).forEach(function (e) {
+        const y = yAt(e.px);
+        if (y == null) return;
+        svg += '<line class="wal-mark" x1="0" y1="' + y + '" x2="' + (w - 48) + '" y2="' + y + '" stroke="' + e.color + '" stroke-width="1.2" stroke-dasharray="4 3"/>';
+        extra += '<div class="wal-lab" style="top:' + y + 'px;background:' + e.color + '">' + e.label + ' · ' + (e.side || '') + ' @ ' + fmtPrice(e.px, false, currentCoin()) + '</div>';
+      });
+      (items.fills || []).forEach(function (f) {
+        const x = (f.t ? xAtTime(f.t) : null), y = yAt(f.px);
+        if (x == null || y == null) return;
+        const up = (f.side === 'buy' || f.side === 'B' || f.side === 'long');
+        const col = f.color || (up ? '#86e8a8' : '#f6465d');
+        const dy = up ? 7 : -7;
+        svg += '<polygon points="' + x + ',' + (y + dy) + ' ' + (x - 5) + ',' + y + ' ' + (x + 5) + ',' + y + '" fill="' + col + '"/>';
+      });
+    }
+    svg += '</svg>';
     if (measure && measure.a && measure.b) extra += measureLabelHtml(measure, w, h);
     host.innerHTML = svg + extra;
   }
@@ -4444,13 +4570,7 @@
     const p = px > 0 ? px : displayPx(state.coin);
     const meta = liveMeta[state.coin] || {};
     if (meta.tick > 0) return meta.tick;
-    if (p >= 1000) return 0.1;
-    if (p >= 100) return 0.01;
-    if (p >= 10) return 0.001;
-    if (p >= 1) return 0.0001;
-    if (p >= 0.1) return 0.00001;
-    if (p >= 0.01) return 0.000001;
-    return 1e-8;
+    return priceMinMove(currentCoin(), p);
   }
   function fmtMeasVol(x) {
     if (!(x > 0)) return '';
@@ -4518,7 +4638,7 @@
     const rx = Math.min(x1, x2), ry = Math.min(y1, y2);
     const rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
     const abs = Math.abs(st.dp);
-    const d = priceDecimals(abs || st.dp || 1);
+    const d = marketPriceDecimals(currentCoin(), abs || Math.abs(st.dp) || 1);
     const body = abs.toFixed(d).replace(/\.0+$/, '').replace(/(\.[1-9]*)0+$/, '$1');
     const sign = st.dp > 0 ? '+' : (st.dp < 0 ? '-' : '');
     const pctSign = st.pct > 0 ? '+' : (st.pct < 0 ? '-' : '');
@@ -5120,8 +5240,17 @@
         coins: COINS.map((c) => ({ id: c.id, label: c.label || c.id, hl: c.hl || null }))
       });
     }
+    if (window.TDHolders) {
+      TDHolders.init({
+        getCoin: function () { return currentCoin(); },
+        toast: toast,
+        onChartChange: function () { renderDrawings(); renderOverlay(); }
+      });
+    }
     if ($('btnDeskInfo')) $('btnDeskInfo').onclick = () => setView('info');
     if ($('btnInfoClose')) $('btnInfoClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
+    if ($('btnDeskHolders')) $('btnDeskHolders').onclick = () => setView('holders');
+    if ($('btnHoldersClose')) $('btnHoldersClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     syncDesktopLayout();
     renderTf();
     renderAll();

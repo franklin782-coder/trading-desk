@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129d" />
+  <link rel="stylesheet" href="app.css?v=20261129e" />
 </head>
 <body>
   <div class="shell">
@@ -24,6 +24,7 @@
       <nav class="desk-nav" aria-label="Site">
         <a href="./" class="on" id="deskNavTrade">Trade</a>
         <button type="button" id="btnDeskInfo">Info</button>
+        <button type="button" id="btnDeskHolders">Holders</button>
       </nav>
       <div class="desk-bal">
         <div>
@@ -77,15 +78,18 @@
       <header class="asset-top">
         <div class="asset-head">
           <button type="button" class="icon-btn" id="btnBack" aria-label="Back">←</button>
-          <img id="assetLogo" class="logo sm" alt="" />
+          <span class="logo-wrap sm" id="assetLogoWrap">
+            <img id="assetLogo" class="logo sm" alt="" />
+            <span class="logo-fb" id="assetLogoFb"></span>
+          </span>
           <div class="asset-id">
             <div class="asset-name"><span id="assetName">—</span><span class="lev-badge" id="assetLev">—</span><span class="xyz-badge" id="assetXyz" hidden>xyz</span></div>
           </div>
-          <div class="sess-pill closed" id="sessPill"><i class="sess-dot"></i><span id="sessLbl">—</span></div>
+          <div class="asset-last"><span class="v" id="assetPx">—</span></div>
+          <div class="sess-pill closed" id="sessPill" hidden><i class="sess-dot"></i><span id="sessLbl">—</span></div>
           <button type="button" class="icon-btn" id="btnChartGear" aria-label="Chart lines">☰</button>
         </div>
         <div class="asset-stats" id="assetStats">
-          <div class="stat"><span class="k">Price</span><span class="v" id="assetPx">—</span></div>
           <div class="stat"><span class="k">Mark</span><span class="v" id="statMark">—</span></div>
           <div class="stat"><span class="k" id="statOracleLab">Oracle</span><span class="v" id="statOracle">—</span></div>
           <div class="stat"><span class="k">24h Change</span><span class="v" id="assetChg">—</span></div>
@@ -96,6 +100,9 @@
         </div>
       </header>
       <div class="chart-wrap" id="chartWrap">
+        <div class="chart-topbar">
+          <div class="tf-row" id="tfRow" role="tablist" aria-label="Timeframe"></div>
+        </div>
         <div id="chartTools" class="chart-tools collapsed">
           <button type="button" class="tool-btn tool-toggle" id="toolsToggle" aria-label="Drawing tools" title="Tools">✎</button>
           <div class="tool-list" id="toolList">
@@ -114,7 +121,6 @@
         <div id="chartDraw" class="chart-draw"></div>
         <div id="tradeTip" class="trade-tip" hidden></div>
       </div>
-      <div class="tf-row" id="tfRow"></div>
       <div class="asset-tabs" id="assetTabs">
         <button type="button" data-atab="about" aria-expanded="false">About</button>
       </div>
@@ -268,12 +274,21 @@
       <div id="infoRoot" class="info-root"></div>
     </section>
 
+    <section id="screenHolders" class="screen">
+      <header class="info-top">
+        <div class="sec-title">Holders</div>
+        <button type="button" id="btnHoldersClose">Back</button>
+      </header>
+      <div id="holdersRoot" class="holders-root"></div>
+    </section>
+
     <nav class="tabbar" id="tabbar" aria-label="App">
       <button type="button" data-view="markets" class="on">Markets</button>
       <button type="button" data-view="asset">Trade</button>
       <button type="button" data-view="calc">Calc</button>
       <button type="button" data-view="positions">Positions</button>
       <button type="button" data-view="info">Info</button>
+      <button type="button" data-view="holders">Holders</button>
     </nav>
   </div>
 
@@ -346,8 +361,9 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="info-data.js?v=20261129d"></script>
-  <script src="info.js?v=20261129d"></script>
-  <script src="app.js?v=20261129d"></script>
+  <script src="info-data.js?v=20261129e"></script>
+  <script src="info.js?v=20261129e"></script>
+  <script src="holders.js?v=20261129e"></script>
+  <script src="app.js?v=20261129e"></script>
 </body>
 </html>
