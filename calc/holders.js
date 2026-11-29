@@ -615,6 +615,7 @@
     visible = true;
     render();
     startLoops();
+    loadFng().catch(function () {});
   }
   function hide() {
     visible = false;
@@ -625,8 +626,6 @@
   function init(o) {
     opts = o || opts;
     loadStore();
-    /* Defer so the first chart load is not competing for the network. */
-    setTimeout(function () { loadFng().catch(function () {}); }, 2500);
   }
 
   global.TDHolders = {

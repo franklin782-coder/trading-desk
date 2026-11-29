@@ -84,6 +84,7 @@
   }
 
   function ingest(px, sz, side, t, sess) {
+    if (!profileOn && !footprintOn) return;
     if (!(px > 0) || !(sz > 0)) return;
     sess = sess || cur;
     if (!sess) return;
@@ -132,12 +133,15 @@
     var px = 0;
     try { var c = opts.getCoin && opts.getCoin(); px = (c && (c.last || 0)) || 0; } catch (e) { /* */ }
     cur = getSess(k, tickOf(px || 1));
-    seedIfNeeded(cur, plat, id);
-    schedulePaint(true);
+    if (profileOn || footprintOn) {
+      seedIfNeeded(cur, plat, id);
+      schedulePaint(true);
+    }
     return cur;
   }
 
   function seedIfNeeded(sess, plat, id) {
+    if (!profileOn && !footprintOn) return;
     if (!sess || sess.seeded) return;
     sess.seeded = true;
     if (plat !== 'hyperliquid' && plat !== 'hl') return;
@@ -383,6 +387,7 @@
         profileOn = !profileOn;
         savePref();
         syncToggles();
+        if (profileOn || footprintOn) seedIfNeeded(cur, opts.getPlatform && opts.getPlatform(), (opts.getCoin && opts.getCoin() || {}).id);
         schedulePaint(true);
       });
     }
@@ -392,6 +397,7 @@
         footprintOn = !footprintOn;
         savePref();
         syncToggles();
+        if (profileOn || footprintOn) seedIfNeeded(cur, opts.getPlatform && opts.getPlatform(), (opts.getCoin && opts.getCoin() || {}).id);
         schedulePaint(true);
       });
     }
@@ -415,6 +421,7 @@
     setSession: setSession,
     paint: paint,
     profileOn: function () { return profileOn; },
-    footprintOn: function () { return footprintOn; }
+    footprintOn: function () { return footprintOn; },
+    isActive: function () { return !!(profileOn || footprintOn); }
   };
 })(window);

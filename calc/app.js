@@ -240,23 +240,30 @@
     if (/^k[A-Z0-9]/.test(short)) add('https://app.hyperliquid.xyz/coins/' + short.slice(1) + '.svg');
     return out;
   }
+  const logoFailed = Object.create(null);
   function logoHtml(id, name) {
     const short = coinShortName(name || id);
     const fb = (short || '•').slice(0, 2).toUpperCase();
-    const srcs = logoCandidates(id);
+    const srcs = logoCandidates(id).filter(function (u) { return !logoFailed[u]; });
+    if (!srcs.length) {
+      return '<span class="logo-wrap no-img"><span class="logo-fb">' + fb + '</span></span>';
+    }
     const rest = JSON.stringify(srcs.slice(1)).replace(/"/g, '&quot;');
-    return '<span class="logo-wrap"><img class="logo" src="' + srcs[0] + '" data-alts="' + rest + '" alt="" onerror="window.__tdLogoErr&&window.__tdLogoErr(this)"><span class="logo-fb">' + fb + '</span></span>';
+    return '<span class="logo-wrap"><img class="logo" src="' + srcs[0] + '" data-alts="' + rest + '" alt="" loading="lazy" decoding="async" onerror="window.__tdLogoErr&&window.__tdLogoErr(this)"><span class="logo-fb">' + fb + '</span></span>';
   }
   window.__tdLogoErr = function (img) {
     if (!img) return;
+    try { if (img.src) logoFailed[img.src] = 1; } catch (e) { /* */ }
     let rest = [];
     try { rest = JSON.parse((img.getAttribute('data-alts') || '[]')); } catch (e) { rest = []; }
+    rest = rest.filter(function (u) { return !logoFailed[u]; });
     if (rest.length) {
       img.setAttribute('data-alts', JSON.stringify(rest.slice(1)));
       img.src = rest[0];
       return;
     }
     if (img.parentNode) img.parentNode.classList.add('no-img');
+    try { img.removeAttribute('src'); } catch (e) { /* */ }
   };
   function levMax() {
     const s = coinSpec();
@@ -1221,18 +1228,23 @@
   async function fetchHlMap(force) {
     if (!force && hlCache.map && (Date.now() - hlCache.at) < 60 * 1000) return hlCache.map;
     const dexes = await listHlDexes();
-    const pairs = await Promise.all(dexes.map((d) =>
-      hlInfo(d.name ? { type: 'metaAndAssetCtxs', dex: d.name } : { type: 'metaAndAssetCtxs' }).catch(function () { return null; })
-    ));
     const map = {};
-    pairs.forEach((pair, i) => {
-      if (!pair) return;
-      const dex = dexes[i] && dexes[i].name;
-      Object.assign(map, ingestHl(pair, dex));
-      const uni = (pair[0] && pair[0].universe) || [];
-      uni.forEach((u) => { registerHlCoin(u, dex); });
-      applyHlTiers(pair, dex);
-    });
+    const BATCH = 3;
+    for (let i = 0; i < dexes.length; i += BATCH) {
+      const chunk = dexes.slice(i, i + BATCH);
+      const pairs = await Promise.all(chunk.map((d) =>
+        hlInfo(d.name ? { type: 'metaAndAssetCtxs', dex: d.name } : { type: 'metaAndAssetCtxs' }).catch(function () { return null; })
+      ));
+      pairs.forEach((pair, j) => {
+        if (!pair) return;
+        const dex = chunk[j] && chunk[j].name;
+        Object.assign(map, ingestHl(pair, dex));
+        const uni = (pair[0] && pair[0].universe) || [];
+        uni.forEach((u) => { registerHlCoin(u, dex); });
+        applyHlTiers(pair, dex);
+      });
+      if (i + BATCH < dexes.length) await new Promise(function (r) { setTimeout(r, 0); });
+    }
     COINS.forEach((c) => {
       if (!c.hl) return;
       const row = hlTickerRow(map, c);
@@ -1326,28 +1338,64 @@
       th.classList.toggle('asc', k === mktPicker.sort && mktPicker.dir > 0);
     });
     if (!body) return;
+    if (wrap && !wrap._tdVirt) {
+      wrap._tdVirt = true;
+      wrap.addEventListener('scroll', function () {
+        if (!mktPicker.open) return;
+        if (mktPicker._sRaf) return;
+        mktPicker._sRaf = requestAnimationFrame(function () {
+          mktPicker._sRaf = 0;
+          renderMktPicker({ keepScroll: true, fromScroll: true });
+        });
+      }, { passive: true });
+    }
+    const ROW_H = 40;
+    function rowHtml(row, i) {
+      const c = row.c;
+      const fav = isHlFav(c.id);
+      const plat = mktPicker.venue || state.platform;
+      const spec = coinSpec(c, plat);
+      const dex = (plat === 'hyperliquid' && c.hl && c.hl.dex) ? c.hl.dex : '';
+      const max = (spec && spec.max) || '';
+      return '<tr data-coin="' + c.id + '" class="' + (i === mktPicker.cursor ? 'on' : '') + (c.id === state.coin ? ' current' : '') + '">' +
+        '<td class="star"><button type="button" class="mkt-star' + (fav ? ' on' : '') + '" data-star="' + c.id + '" aria-label="Favorite">' + (fav ? '★' : '☆') + '</button></td>' +
+        '<td><div class="mkt-cell-name">' + logoHtml(c.id, c.name) + '<b>' + c.name + '</b>' +
+        '<span class="mkt-badges">' + (max ? '<span class="lev-badge">' + max + 'x</span>' : '') +
+        (dex ? '<span class="dex-badge">' + dex + '</span>' : '') + '</span></div></td>' +
+        '<td class="num">' + fmtPrice(row.px, true, c) + '</td>' +
+        '<td class="num ' + chgClass(row.chg) + '">' + fmtChgPct(row.chg) + '</td>' +
+        '<td class="num ' + fundClass(row.fund) + '">' + fmtFundingRate(row.fund) + '</td>' +
+        '<td class="num">' + (row.volume > 0 ? fmtCompactUsd(row.volume) : '—') + '</td>' +
+        '<td class="num">' + (row.oi > 0 ? fmtCompactUsd(row.oi) : '—') + '</td>' +
+        '</tr>';
+    }
     if (!rows.length) {
       body.innerHTML = '<tr><td colspan="7" class="pos-empty" style="text-align:center;padding:28px 8px">No markets</td></tr>';
     } else {
-      body.innerHTML = rows.map((row, i) => {
-        const c = row.c;
-        const fav = isHlFav(c.id);
-        const plat = mktPicker.venue || state.platform;
-        const spec = coinSpec(c, plat);
-        const dex = (plat === 'hyperliquid' && c.hl && c.hl.dex) ? c.hl.dex : '';
-        const max = (spec && spec.max) || '';
-        return '<tr data-coin="' + c.id + '" class="' + (i === mktPicker.cursor ? 'on' : '') + (c.id === state.coin ? ' current' : '') + '">' +
-          '<td class="star"><button type="button" class="mkt-star' + (fav ? ' on' : '') + '" data-star="' + c.id + '" aria-label="Favorite">' + (fav ? '★' : '☆') + '</button></td>' +
-          '<td><div class="mkt-cell-name">' + logoHtml(c.id, c.name) + '<b>' + c.name + '</b>' +
-          '<span class="mkt-badges">' + (max ? '<span class="lev-badge">' + max + 'x</span>' : '') +
-          (dex ? '<span class="dex-badge">' + dex + '</span>' : '') + '</span></div></td>' +
-          '<td class="num">' + fmtPrice(row.px, true, c) + '</td>' +
-          '<td class="num ' + chgClass(row.chg) + '">' + fmtChgPct(row.chg) + '</td>' +
-          '<td class="num ' + fundClass(row.fund) + '">' + fmtFundingRate(row.fund) + '</td>' +
-          '<td class="num">' + (row.volume > 0 ? fmtCompactUsd(row.volume) : '—') + '</td>' +
-          '<td class="num">' + (row.oi > 0 ? fmtCompactUsd(row.oi) : '—') + '</td>' +
-          '</tr>';
-      }).join('');
+      if (wrap && !(opts && opts.fromScroll) && !(opts && opts.keepScroll)) {
+        const y = mktPicker.cursor * ROW_H;
+        const vh = wrap.clientHeight || 480;
+        if (y < wrap.scrollTop) wrap.scrollTop = y;
+        else if (y + ROW_H > wrap.scrollTop + vh) wrap.scrollTop = Math.max(0, y + ROW_H - vh);
+      } else if (wrap && !(opts && opts.fromScroll)) {
+        const y = mktPicker.cursor * ROW_H;
+        const vh = wrap.clientHeight || 480;
+        if (y < wrap.scrollTop || y + ROW_H > wrap.scrollTop + vh) {
+          wrap.scrollTop = Math.max(0, y - vh / 3);
+        }
+      }
+      const top = wrap ? wrap.scrollTop : 0;
+      const vh = wrap ? (wrap.clientHeight || 480) : 480;
+      const buf = 10;
+      const start = Math.max(0, Math.floor(top / ROW_H) - buf);
+      const end = Math.min(rows.length, start + Math.ceil(vh / ROW_H) + buf * 2);
+      const topPad = start * ROW_H;
+      const botPad = Math.max(0, rows.length - end) * ROW_H;
+      let html = '';
+      if (topPad) html += '<tr class="mkt-sp" aria-hidden="true"><td colspan="7" style="height:' + topPad + 'px;padding:0;border:0"></td></tr>';
+      for (let i = start; i < end; i++) html += rowHtml(rows[i], i);
+      if (botPad) html += '<tr class="mkt-sp" aria-hidden="true"><td colspan="7" style="height:' + botPad + 'px;padding:0;border:0"></td></tr>';
+      body.innerHTML = html;
     }
     const foot = $('mktPickerFoot');
     if (foot) {
@@ -1355,12 +1403,7 @@
       const vn = names[mktPicker.venue] || 'this venue';
       foot.textContent = rows.length + ' market' + (rows.length === 1 ? '' : 's') + ' · Enter to open on ' + vn;
     }
-    if (wrap) wrap.scrollTop = scroll;
-    const on = body.querySelector('tr.on');
-    if (on && !(opts && opts.keepScroll)) {
-      const r = on.getBoundingClientRect(), wr = wrap ? wrap.getBoundingClientRect() : null;
-      if (wr && (r.top < wr.top || r.bottom > wr.bottom)) on.scrollIntoView({ block: 'nearest' });
-    }
+    if (wrap && (opts && opts.keepScroll)) wrap.scrollTop = scroll;
     const qel = $('mktPickerQ');
   }
   function openMktPicker(opts) {
@@ -1633,7 +1676,7 @@
 
   async function refreshDayChange() {
     try {
-      if (isHl()) await fetchHlMap(false);
+      if (isHl()) { if (hlCache.map) await fetchHlMap(false); }
       else if (isBinance()) {
         const c = currentCoin();
         if (c.binance && c.binance.symbol) await refreshBinanceStats(c.binance.symbol, c.id).catch(function () {});
@@ -1645,7 +1688,7 @@
         }
       } else await Promise.all([
         refreshAsterDayChange().catch(function () {}),
-        fetchHlMap(false).catch(function () {}),
+        hlCache.map ? fetchHlMap(false).catch(function () {}) : Promise.resolve(),
         currentCoin().aster && currentCoin().aster.symbol
           ? refreshAsterOi(currentCoin().aster.symbol, currentCoin().id).catch(function () {})
           : Promise.resolve()
@@ -1653,6 +1696,80 @@
     } catch (e) { /* keep last */ }
     renderMarkets();
     renderAssetHead();
+  }
+
+  const SCRIPT_VER = (function () {
+    const s = document.querySelector('script[src*="app.js"]');
+    const m = s && /[?&]v=([^&]+)/.exec(s.src);
+    return (m && m[1]) || '20261129m';
+  })();
+  const featureWait = {};
+  function loadScript(src) {
+    return new Promise(function (resolve, reject) {
+      const found = document.querySelector('script[src="' + src + '"]');
+      if (found) { resolve(); return; }
+      const el = document.createElement('script');
+      el.src = src;
+      el.onload = function () { resolve(); };
+      el.onerror = function () { reject(new Error('Failed to load ' + src)); };
+      document.head.appendChild(el);
+    });
+  }
+  function wireInfo() {
+    if (window.TDInfo) TDInfo.init({
+      coins: COINS.map((c) => ({ id: c.id, label: c.label || c.id, hl: c.hl || null }))
+    });
+  }
+  function wireHolders() {
+    if (window.TDHolders) TDHolders.init({
+      getCoin: function () { return currentCoin(); },
+      toast: toast,
+      onChartChange: function () {
+        renderDrawings();
+        renderOverlay();
+      }
+    });
+  }
+  function wireHeatmap() {
+    if (window.TDHeatmap) TDHeatmap.init({
+      getRows: function () {
+        return COINS.filter(function (c) { return c.hl && !c.delisted; }).map(function (c) {
+          const row = (hlCache.map && hlTickerRow(hlCache.map, c)) || {};
+          const meta = Object.assign({}, row, liveMeta[c.id] || {});
+          const px = displayPx(c.id) || meta.px || meta.mark || 0;
+          const mark = meta.mark > 0 ? meta.mark : px;
+          const oi = (meta.oi > 0 && mark > 0) ? meta.oi * mark : 0;
+          let chg = dayChange[c.id];
+          if (!isFinite(chg) && meta.prevDay > 0 && (meta.px > 0 || mark > 0)) {
+            chg = (((meta.px > 0 ? meta.px : mark) / meta.prevDay) - 1) * 100;
+          }
+          return {
+            id: c.id, name: c.name, dex: c.hl.dex || '', kind: hlMarketKind(c),
+            px: px, chg: chg, volume: meta.volume || 0, oi: oi
+          };
+        });
+      },
+      refresh: function () { return fetchHlMap(false); },
+      openCoin: function (id) {
+        if (state.platform !== 'hyperliquid') setPlatform('hyperliquid');
+        openCoin(id);
+      }
+    });
+  }
+  function ensureFeature(name) {
+    if (featureWait[name]) return featureWait[name];
+    if (name === 'info') {
+      featureWait[name] = loadScript('info-data.js?v=' + SCRIPT_VER)
+        .then(function () { return loadScript('info.js?v=' + SCRIPT_VER); })
+        .then(wireInfo);
+    } else if (name === 'holders') {
+      featureWait[name] = loadScript('holders.js?v=' + SCRIPT_VER).then(wireHolders);
+    } else if (name === 'heatmap') {
+      featureWait[name] = loadScript('heatmap.js?v=' + SCRIPT_VER).then(wireHeatmap);
+    } else {
+      featureWait[name] = Promise.resolve();
+    }
+    return featureWait[name];
   }
 
   function setView(name) {
@@ -1670,18 +1787,17 @@
     if (infoBtn) infoBtn.classList.toggle('on', name === 'info');
     if (holdBtn) holdBtn.classList.toggle('on', name === 'holders');
     if (heatBtn) heatBtn.classList.toggle('on', name === 'heatmap');
-    if (window.TDInfo) {
-      if (name === 'info') TDInfo.show();
-      else if (prev === 'info') TDInfo.hide();
+    if (name === 'info' || name === 'holders' || name === 'heatmap') {
+      ensureFeature(name).then(function () {
+        if (state.view !== name) return;
+        if (name === 'info' && window.TDInfo) TDInfo.show();
+        if (name === 'holders' && window.TDHolders) TDHolders.show();
+        if (name === 'heatmap' && window.TDHeatmap) TDHeatmap.show();
+      }).catch(function (e) { console.error(e); });
     }
-    if (window.TDHolders) {
-      if (name === 'holders') TDHolders.show();
-      else if (prev === 'holders') TDHolders.hide();
-    }
-    if (window.TDHeatmap) {
-      if (name === 'heatmap') TDHeatmap.show();
-      else if (prev === 'heatmap') TDHeatmap.hide();
-    }
+    if (prev === 'info' && name !== 'info' && window.TDInfo) TDInfo.hide();
+    if (prev === 'holders' && name !== 'holders' && window.TDHolders) TDHolders.hide();
+    if (prev === 'heatmap' && name !== 'heatmap' && window.TDHeatmap) TDHeatmap.hide();
     if (isDesktop()) {
       if (name === 'calc') setRightTab('calc');
       else if (name === 'asset' || name === 'markets' || name === 'positions') setRightTab('trade');
@@ -2031,9 +2147,13 @@
   }
   function sizeChart() {
     function sizeOne(ch, host) {
-      if (ch && host && host.clientWidth > 0 && host.clientHeight > 0) {
-        try { ch.applyOptions({ width: host.clientWidth, height: host.clientHeight }); } catch (e) { /* */ }
-      }
+      if (!ch || !host) return;
+      const w = host.clientWidth, h = host.clientHeight;
+      if (!(w > 0 && h > 0)) return;
+      if (host._tdCw === w && host._tdCh === h) return;
+      host._tdCw = w;
+      host._tdCh = h;
+      try { ch.applyOptions({ width: w, height: h }); } catch (e) { /* */ }
     }
     if (typeof isMulti === 'function' && isMulti() && mcRuntime && mcRuntime.length) {
       mcRuntime.forEach(function (p) { sizeOne(p.chart, p.host); });
@@ -2044,12 +2164,21 @@
   function bindChartResize() {
     const el = $('chartWrap') || $('chart');
     if (!el || el._tdRo || typeof ResizeObserver === 'undefined') return;
+    let roRaf = 0, roDec = 0;
     el._tdRo = new ResizeObserver(function () {
-      sizeChart();
-      renderOverlay();
-      renderDrawings();
-      renderSessionMarks();
-      placeTradeTip();
+      if (roRaf) return;
+      roRaf = requestAnimationFrame(function () {
+        roRaf = 0;
+        sizeChart();
+        if (roDec) return;
+        roDec = setTimeout(function () {
+          roDec = 0;
+          renderOverlay();
+          renderDrawings();
+          renderSessionMarks();
+          placeTradeTip();
+        }, 80);
+      });
     });
     el._tdRo.observe(el);
   }
@@ -2840,6 +2969,7 @@
   }
 
   function renderMarkets() {
+    if (isDesktop()) return;
     const list = $('mktList'); if (!list) return;
     const q = (state.mktQuery || '').trim().toLowerCase();
     const onHl = isHl();
@@ -4561,11 +4691,21 @@
   function resetOrderBook() {
     obRaw = { bids: [], asks: [] };
     tape = [];
+    lastObKey = '';
     scheduleOb();
   }
+  let obPaintAt = 0, obTimer = 0, lastObKey = '';
   function scheduleOb() {
     if (!isDesktop()) return;
-    if (!obRaf) obRaf = requestAnimationFrame(function () { obRaf = 0; renderOb(); });
+    if (obTimer) return;
+    const wait = Math.max(0, 100 - (Date.now() - obPaintAt));
+    obTimer = setTimeout(function () {
+      obTimer = 0;
+      requestAnimationFrame(function () {
+        obPaintAt = Date.now();
+        renderOb();
+      });
+    }, wait);
   }
   function groupSteps(px) {
     if (px >= 10000) return [1, 2, 5, 10, 50, 100];
@@ -4602,6 +4742,9 @@
     if (obTab === 'trades') {
       bookEl.hidden = true; tradesEl.hidden = false;
       if (!tape.length) { tradesEl.innerHTML = '<div class="ob-empty">No trades yet</div>'; return; }
+      const tkey = 'tr|' + tape.slice(0, 24).map((t) => t.t + ':' + t.px + ':' + t.sz).join(',');
+      if (tkey === lastObKey) return;
+      lastObKey = tkey;
       tradesEl.innerHTML = '<div class="ob-head"><span>Price</span><span class="sz">Size</span><span class="t">Time</span></div>' +
         tape.map((t) => {
           const hh = fmtAlmatyClock(toTimeMs(t.t) || Date.now(), true);
@@ -4638,6 +4781,40 @@
         '<span class="px">' + px + '</span>' +
         '<span class="ob-right"></span></button>';
     }
+    const key = step + '|' + askRows.map((r) => r[0] + ':' + r[1]).join(',') + '|' + bidRows.map((r) => r[0] + ':' + r[1]).join(',') + '|' + midPx + '|' + spread;
+    if (key === lastObKey) return;
+    const existing = bookEl.querySelectorAll('.ob-row');
+    if (existing.length === askRows.length + bidRows.length && bookEl.querySelector('.ob-mid')) {
+      let samePx = true;
+      for (let i = 0; i < askRows.length; i++) {
+        if (existing[i].getAttribute('data-ob-px') !== String(askRows[i][0])) { samePx = false; break; }
+      }
+      if (samePx) {
+        for (let i = 0; i < bidRows.length; i++) {
+          if (existing[askRows.length + i].getAttribute('data-ob-px') !== String(bidRows[i][0])) { samePx = false; break; }
+        }
+      }
+      if (samePx) {
+        function patch(el, r) {
+          const pct = Math.max(4, Math.min(100, (r[1] / maxSz) * 100));
+          const sz = trimFixed(r[1], r[1] >= 1 ? 3 : 5);
+          const bar = el.querySelector('.ob-bar');
+          const szEl = el.querySelector('.sz');
+          if (bar) bar.style.width = pct.toFixed(1) + '%';
+          if (szEl) szEl.textContent = sz;
+          el.setAttribute('title', 'Total ' + trimFixed(r[2], r[2] >= 1 ? 3 : 5));
+        }
+        askRows.forEach((r, i) => patch(existing[i], r));
+        bidRows.forEach((r, i) => patch(existing[askRows.length + i], r));
+        const midEl = bookEl.querySelector('.ob-mid .px');
+        const sprEl = bookEl.querySelector('.ob-mid .spr');
+        if (midEl) midEl.textContent = fmtPrice(midPx, true);
+        if (sprEl) sprEl.textContent = spread ? fmtPrice(spread) : '—';
+        lastObKey = key;
+        return;
+      }
+    }
+    lastObKey = key;
     bookEl.innerHTML = '<div class="ob-head"><span>Size</span><span class="px">Price</span><span>Size</span></div>' +
       askRows.map((r) => rowHtml(r, 'ask')).join('') +
       '<div class="ob-mid"><span></span><span class="px">' + fmtPrice(midPx, true) + '</span><span class="spr">' + (spread ? fmtPrice(spread) : '—') + '</span></div>' +
@@ -4711,9 +4888,11 @@
       ev.preventDefault();
       const startY = ev.clientY;
       const startH = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--pos-h'), 10) || 180;
+      let dragRaf = 0;
       function move(e) {
         applyPosH(startH - (e.clientY - startY));
-        sizeChart();
+        if (dragRaf) return;
+        dragRaf = requestAnimationFrame(function () { dragRaf = 0; sizeChart(); });
       }
       function up() {
         document.removeEventListener('mousemove', move);
@@ -4915,7 +5094,7 @@
     svg += '</svg>';
     if (measure && measure.a && measure.b) extra += measureLabelHtml(measure, w, h);
     host.innerHTML = svg + extra;
-    if (window.TDFootprint) TDFootprint.paint();
+    if (window.TDFootprint && (!TDFootprint.isActive || TDFootprint.isActive())) TDFootprint.paint();
   }
 
   function tickSizeOf(px) {
@@ -6480,11 +6659,6 @@
     loadSaved();
     hookCloudSync();
     bind();
-    if (window.TDInfo) {
-      TDInfo.init({
-        coins: COINS.map((c) => ({ id: c.id, label: c.label || c.id, hl: c.hl || null }))
-      });
-    }
     if (window.TDFootprint) {
       TDFootprint.init({
         getCoin: function () { return currentCoin(); },
@@ -6498,16 +6672,6 @@
         hlCoin: function () { const c = currentCoin(); return (c && c.hl && c.hl.coin) || null; }
       });
     }
-    if (window.TDHolders) {
-      TDHolders.init({
-        getCoin: function () { return currentCoin(); },
-        toast: toast,
-        onChartChange: function () {
-          renderDrawings();
-          renderOverlay();
-        }
-      });
-    }
     if ($('deskNavTrade')) {
       $('deskNavTrade').addEventListener('click', function (ev) {
         if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
@@ -6517,38 +6681,6 @@
     }
     if ($('btnDeskInfo')) $('btnDeskInfo').onclick = () => setView('info');
     if ($('btnInfoClose')) $('btnInfoClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
-    if (window.TDHeatmap) {
-      TDHeatmap.init({
-        getRows: function () {
-          return COINS.filter(function (c) { return c.hl && !c.delisted; }).map(function (c) {
-            const row = (hlCache.map && hlTickerRow(hlCache.map, c)) || {};
-            const meta = Object.assign({}, row, liveMeta[c.id] || {});
-            const px = displayPx(c.id) || meta.px || meta.mark || 0;
-            const mark = meta.mark > 0 ? meta.mark : px;
-            const oi = (meta.oi > 0 && mark > 0) ? meta.oi * mark : 0;
-            let chg = dayChange[c.id];
-            if (!isFinite(chg) && meta.prevDay > 0 && (meta.px > 0 || mark > 0)) {
-              chg = (((meta.px > 0 ? meta.px : mark) / meta.prevDay) - 1) * 100;
-            }
-            return {
-              id: c.id,
-              name: c.name,
-              dex: c.hl.dex || '',
-              kind: hlMarketKind(c),
-              px: px,
-              chg: chg,
-              volume: meta.volume || 0,
-              oi: oi
-            };
-          });
-        },
-        refresh: function () { return fetchHlMap(false); },
-        openCoin: function (id) {
-          if (state.platform !== 'hyperliquid') setPlatform('hyperliquid');
-          openCoin(id);
-        }
-      });
-    }
     if ($('btnDeskHolders')) $('btnDeskHolders').onclick = () => setView('holders');
     if ($('btnHoldersClose')) $('btnHoldersClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     if ($('btnDeskHeatmap')) $('btnDeskHeatmap').onclick = () => setView('heatmap');
@@ -6560,7 +6692,12 @@
     loadHlFavs();
     refreshAsterBrackets();
     refreshVenueLimits();
-    fetchHlMap(false).then(function () { renderMarkets(); renderAssetHead(); }).catch(function () {});
+    function pullHlMap() {
+      fetchHlMap(false).then(function () { renderMarkets(); renderAssetHead(); }).catch(function () {});
+    }
+    if (state.coin && !COIN_BY_ID[state.coin]) pullHlMap();
+    else if (typeof requestIdleCallback === 'function') requestIdleCallback(pullHlMap, { timeout: 2500 });
+    else setTimeout(pullHlMap, 1800);
     refreshDayChange();
     refreshPrice({ fillEntry: !(state.entry > 0), quiet: true });
     window.addEventListener('message', onCalcMessage);

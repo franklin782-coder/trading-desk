@@ -1402,6 +1402,8 @@ input[type=range] { width: 100%; accent-color: #fff; height: 28px; }
 .mkt-picker-tabs button:hover { color: #ddd; }
 .mkt-picker-tabs button.on { color: #fff; border-bottom-color: #86e8a8; }
 .mkt-picker-table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.mkt-picker-table tbody tr { height: 40px; }
+.mkt-picker-table tbody tr.mkt-sp { height: auto; }
 .mkt-picker-table {
   width: 100%; border-collapse: collapse;
   font-size: 12px; font-variant-numeric: tabular-nums;
