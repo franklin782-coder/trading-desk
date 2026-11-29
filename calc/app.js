@@ -4440,17 +4440,36 @@
         return;
       }
       const pt = localXY(ev, host);
+      const useMeasure = drawTool === 'measure' || !!(ev.shiftKey && ev.pointerType !== 'touch' && ev.button === 0);
+      /* Hyperliquid / TradingView: Shift+click (or the measure tool) sets point A.
+         Release Shift and the button — the box follows the mouse. A second left
+         click pins it. A later click or Esc clears it. Right-click still cancels. */
+      if (measure && measure.a && measure.live && ev.button === 0) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setChartInteractive(false);
+        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtXGuess(pt.x) };
+        measure.live = false;
+        measure.pinned = true;
+        start = null;
+        renderDrawings();
+        return;
+      }
+      if (measure && measure.a && !measure.live && ev.button === 0 && !useMeasure) {
+        measure = null;
+        renderDrawings();
+        /* Fall through so the same gesture can still pan the chart. */
+      }
       /* Price and time scales belong to Lightweight Charts — never steal them. */
-      if (drawTool === 'cursor' && axisHit(pt)) {
+      if (drawTool === 'cursor' && !useMeasure && axisHit(pt)) {
         cancelLongPress();
         start = null;
         restoreChartInteractive();
         return;
       }
-      start = { x: pt.x, y: pt.y, t: Date.now(), shift: !!(ev.shiftKey && ev.pointerType !== 'touch'), btn: ev.button };
+      start = { x: pt.x, y: pt.y, t: Date.now(), shift: useMeasure && ev.button === 0 && ev.pointerType !== 'touch' && !!ev.shiftKey, btn: ev.button };
       moved = false;
       cancelLongPress();
-      const useMeasure = drawTool === 'measure' || (start.shift && ev.button === 0);
       /* Unstick a dead chart on a fresh tap, but not when we're about to steal the drag. */
       if (drawTool === 'cursor' && !useMeasure) restoreChartInteractive();
       if (useMeasure) {
@@ -4535,15 +4554,23 @@
       }
       const pt = localXY(ev, host);
       cancelLongPress();
-      if (measure && measure.a) {
-        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtXGuess(pt.x) };
-        const dx = measure.b.x - measure.a.x, dy = measure.b.y - measure.a.y;
-        if (!moved && Math.hypot(dx, dy) < 6) measure = null;
-        else measure.live = false;
+      if (measure && measure.pinned) {
+        measure.pinned = false;
         start = null;
         try { if (ev.pointerId != null) host.releasePointerCapture(ev.pointerId); } catch (e) { /* */ }
         if (drawTool === 'cursor' && !ev.shiftKey) restoreChartInteractive();
         else setChartInteractive(drawTool !== 'cursor' ? false : !ev.shiftKey);
+        renderDrawings();
+        return;
+      }
+      if (measure && measure.a && measure.live) {
+        /* First click released: keep following the mouse with no button held. */
+        if (!measure.b) {
+          measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtXGuess(pt.x) };
+        }
+        start = null;
+        try { if (ev.pointerId != null) host.releasePointerCapture(ev.pointerId); } catch (e) { /* */ }
+        setChartInteractive(false);
         renderDrawings();
         return;
       }
