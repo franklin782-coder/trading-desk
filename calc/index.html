@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129i" />
+  <link rel="stylesheet" href="app.css?v=20261129j" />
 </head>
 <body>
   <div class="shell">
@@ -25,6 +25,7 @@
         <a href="./" class="on" id="deskNavTrade">Trade</a>
         <button type="button" id="btnDeskInfo">Info</button>
         <button type="button" id="btnDeskHolders">Holders</button>
+        <button type="button" id="btnDeskHeatmap">Heatmap</button>
       </nav>
       <div class="desk-bal">
         <div>
@@ -300,6 +301,24 @@
       <div id="holdersRoot" class="holders-root"></div>
     </section>
 
+    <section id="screenHeatmap" class="screen">
+      <header class="info-top hm-top">
+        <div class="sec-title">Market heatmap</div>
+        <div class="hm-tools" id="heatmapTools">
+          <span class="hm-lab">Size</span>
+          <button type="button" data-hmsize="volume" class="on">Volume</button>
+          <button type="button" data-hmsize="oi">Open interest</button>
+        </div>
+        <div class="hm-legend" aria-hidden="true">
+          <span>−8%</span>
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+          <span>+8%</span>
+        </div>
+        <button type="button" id="btnHeatmapClose">Back</button>
+      </header>
+      <div id="heatmapRoot" class="heatmap-root"></div>
+    </section>
+
 
     <nav class="tabbar" id="tabbar" aria-label="App">
       <button type="button" data-view="markets" class="on">Markets</button>
@@ -308,6 +327,7 @@
       <button type="button" data-view="positions">Positions</button>
       <button type="button" data-view="info">Info</button>
       <button type="button" data-view="holders">Holders</button>
+      <button type="button" data-view="heatmap">Heatmap</button>
     </nav>
   </div>
 
@@ -380,10 +400,11 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="info-data.js?v=20261129i"></script>
-  <script src="info.js?v=20261129i"></script>
-  <script src="holders.js?v=20261129i"></script>
-  <script src="footprint.js?v=20261129i"></script>
-  <script src="app.js?v=20261129i"></script>
+  <script src="info-data.js?v=20261129j"></script>
+  <script src="info.js?v=20261129j"></script>
+  <script src="holders.js?v=20261129j"></script>
+  <script src="footprint.js?v=20261129j"></script>
+  <script src="heatmap.js?v=20261129j"></script>
+  <script src="app.js?v=20261129j"></script>
 </body>
 </html>

@@ -1635,12 +1635,16 @@
     state.view = name;
     document.body.classList.toggle('view-info', name === 'info');
     document.body.classList.toggle('view-holders', name === 'holders');
+    document.body.classList.toggle('view-heatmap', name === 'heatmap');
     const tradeNav = $('deskNavTrade');
     const infoBtn = $('btnDeskInfo');
     const holdBtn = $('btnDeskHolders');
-    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info' && name !== 'holders');
+    const heatBtn = $('btnDeskHeatmap');
+    const overlayViews = name === 'info' || name === 'holders' || name === 'heatmap';
+    if (tradeNav) tradeNav.classList.toggle('on', !overlayViews);
     if (infoBtn) infoBtn.classList.toggle('on', name === 'info');
     if (holdBtn) holdBtn.classList.toggle('on', name === 'holders');
+    if (heatBtn) heatBtn.classList.toggle('on', name === 'heatmap');
     if (window.TDInfo) {
       if (name === 'info') TDInfo.show();
       else if (prev === 'info') TDInfo.hide();
@@ -1648,6 +1652,10 @@
     if (window.TDHolders) {
       if (name === 'holders') TDHolders.show();
       else if (prev === 'holders') TDHolders.hide();
+    }
+    if (window.TDHeatmap) {
+      if (name === 'heatmap') TDHeatmap.show();
+      else if (prev === 'heatmap') TDHeatmap.hide();
     }
     if (isDesktop()) {
       if (name === 'calc') setRightTab('calc');
@@ -1660,8 +1668,8 @@
       renderAccount();
       return;
     }
-    ['markets', 'asset', 'positions', 'calc', 'info', 'holders'].forEach((v) => {
-      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo', holders: 'screenHolders' };
+    ['markets', 'asset', 'positions', 'calc', 'info', 'holders', 'heatmap'].forEach((v) => {
+      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo', holders: 'screenHolders', heatmap: 'screenHeatmap' };
       const el = $(map[v]);
       if (el) el.classList.toggle('on', v === name);
     });
@@ -6442,8 +6450,42 @@
     }
     if ($('btnDeskInfo')) $('btnDeskInfo').onclick = () => setView('info');
     if ($('btnInfoClose')) $('btnInfoClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
+    if (window.TDHeatmap) {
+      TDHeatmap.init({
+        getRows: function () {
+          return COINS.filter(function (c) { return c.hl && !c.delisted; }).map(function (c) {
+            const row = (hlCache.map && hlTickerRow(hlCache.map, c)) || {};
+            const meta = Object.assign({}, row, liveMeta[c.id] || {});
+            const px = displayPx(c.id) || meta.px || meta.mark || 0;
+            const mark = meta.mark > 0 ? meta.mark : px;
+            const oi = (meta.oi > 0 && mark > 0) ? meta.oi * mark : 0;
+            let chg = dayChange[c.id];
+            if (!isFinite(chg) && meta.prevDay > 0 && (meta.px > 0 || mark > 0)) {
+              chg = (((meta.px > 0 ? meta.px : mark) / meta.prevDay) - 1) * 100;
+            }
+            return {
+              id: c.id,
+              name: c.name,
+              dex: c.hl.dex || '',
+              kind: hlMarketKind(c),
+              px: px,
+              chg: chg,
+              volume: meta.volume || 0,
+              oi: oi
+            };
+          });
+        },
+        refresh: function () { return fetchHlMap(false); },
+        openCoin: function (id) {
+          if (state.platform !== 'hyperliquid') setPlatform('hyperliquid');
+          openCoin(id);
+        }
+      });
+    }
     if ($('btnDeskHolders')) $('btnDeskHolders').onclick = () => setView('holders');
     if ($('btnHoldersClose')) $('btnHoldersClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
+    if ($('btnDeskHeatmap')) $('btnDeskHeatmap').onclick = () => setView('heatmap');
+    if ($('btnHeatmapClose')) $('btnHeatmapClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     syncDesktopLayout();
     renderTf();
     renderAll();

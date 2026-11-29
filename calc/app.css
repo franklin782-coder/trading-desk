@@ -1629,3 +1629,75 @@ body.multi-chart .chart-pane .trade-tip { pointer-events: none; }
 .vp-tog.on.fp { color: #c084fc; border-color: #5b3a86; background: rgba(192,132,252,.10); }
 .mc-btn { margin-left: 4px; }
 body.multi-chart .chart-pane .vp-layer { position: absolute; inset: 0; }
+
+
+/* ===== Market heatmap ===== */
+#screenHeatmap { display: none; }
+#screenHeatmap.on {
+  display: flex; flex-direction: column;
+  min-height: calc(100dvh - 58px - var(--safe-b));
+  max-height: calc(100dvh - 58px - var(--safe-b));
+  overflow: hidden; background: #07070a;
+}
+.heatmap-root { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #07070a; }
+.hm-top { display: none; }
+#screenHeatmap.on .hm-top {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 12px; border-bottom: 1px solid #1a1a1a; flex: none; min-height: 40px;
+}
+#screenHeatmap.on #btnHeatmapClose {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 10px;
+  border-radius: 6px; background: #161616; color: #ddd; font-size: 11px; font-weight: 700;
+  border: 0; cursor: pointer; margin-left: auto;
+}
+.hm-tools { display: flex; align-items: center; gap: 4px; margin-left: 12px; }
+.hm-lab { font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #7a7a7a; }
+.hm-tools button {
+  height: 22px; padding: 0 8px; border-radius: 4px; cursor: pointer;
+  background: transparent; color: #8a8a8a; border: 1px solid #2a2a2a;
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+}
+.hm-tools button.on { color: #86e8a8; border-color: #1f6b3a; background: rgba(134,232,168,.08); }
+.hm-legend { display: flex; align-items: center; gap: 2px; margin-left: auto; margin-right: 10px; }
+.hm-legend span { font-size: 9px; color: #8a8a8a; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.hm-legend i { width: 12px; height: 8px; display: block; }
+.hm-legend i:nth-child(2) { background: #dc1420; }
+.hm-legend i:nth-child(3) { background: #a81620; }
+.hm-legend i:nth-child(4) { background: #6a1a22; }
+.hm-legend i:nth-child(5) { background: #2a2a32; }
+.hm-legend i:nth-child(6) { background: #163a22; }
+.hm-legend i:nth-child(7) { background: #146830; }
+.hm-legend i:nth-child(8) { background: #12a848; }
+.hm-legend i:nth-child(9) { background: #14d860; }
+.hm-legend i:nth-child(10) { background: #1cff70; }
+.hm-group { position: absolute; box-sizing: border-box; }
+.hm-ghead {
+  height: 16px; padding: 0 6px; font-size: 10px; font-weight: 800;
+  letter-spacing: .06em; text-transform: uppercase; color: #b8b8c0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hm-cell {
+  position: absolute; box-sizing: border-box; margin: 0; padding: 3px 4px;
+  border: 0; border-radius: 2px; cursor: pointer; overflow: hidden;
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  text-align: left; line-height: 1.15;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.hm-cell:hover { outline: 1px solid rgba(255,255,255,.55); outline-offset: -1px; z-index: 2; }
+.hm-cell b { font-weight: 800; letter-spacing: .02em; }
+.hm-cell span, .hm-cell i { font-style: normal; font-weight: 600; font-size: 10px; opacity: .92; }
+.hm-empty { color: #8a8a8a; padding: 24px; font-size: 13px; }
+@media (min-width: 1024px) {
+  #screenHeatmap {
+    display: none !important;
+    grid-area: 2 / 1 / 4 / 5;
+    z-index: 8;
+    flex-direction: column;
+    min-height: 0; max-height: none;
+    overflow: hidden; background: #07070a;
+    border-top: 1px solid #1a1a1a;
+  }
+  body.view-heatmap #screenHeatmap { display: flex !important; }
+  body.view-heatmap .hm-top { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #1a1a1a; flex: none; min-height: 40px; }
+  body.view-heatmap #btnHeatmapClose { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 6px; background: #161616; color: #ddd; font-size: 11px; font-weight: 700; margin-left: 0; border: 0; cursor: pointer; }
+}
