@@ -126,7 +126,7 @@
   let hlCache = { at: 0, map: null };
   let hlDexCache = { at: 0, list: null };
   let hlFavs = null;
-  let mktPicker = { open: false, tab: 'fav', q: '', sort: 'volume', dir: -1, cursor: 0, rows: [] };
+  let mktPicker = { open: false, tab: 'fav', q: '', sort: 'volume', dir: -1, cursor: 0, rows: [], venue: 'aster' };
   let dayChange = {};
   let liveMeta = {};
   let fetchGen = 0;
@@ -1263,17 +1263,21 @@
     loadHlFavs();
     const q = (mktPicker.q || '').trim().toLowerCase();
     const tab = mktPicker.tab || 'fav';
+    const plat = mktPicker.venue || state.platform;
     const out = [];
     COINS.forEach((c) => {
-      if (!c.hl) return;
+      if (!coinAvailable(c, plat)) return;
       if (c.delisted && !isHlFav(c.id) && c.id !== state.coin) return;
       if (tab === 'fav' && !isHlFav(c.id)) return;
-      if (tab === 'crypto' && hlMarketKind(c) !== 'crypto') return;
-      if (tab === 'tradfi' && hlMarketKind(c) !== 'tradfi') return;
-      if (tab === 'hip3' && !c.hl.dex) return;
-      if (tab === 'perps') { /* all perps */ }
+      if (tab === 'crypto' && kindOf(c) !== 'crypto' && hlMarketKind(c) !== 'crypto') return;
+      if (tab === 'tradfi') {
+        if (plat === 'hyperliquid') { if (hlMarketKind(c) !== 'tradfi') return; }
+        else if (kindOf(c) !== 'stock' && kindOf(c) !== 'other') return;
+      }
+      if (tab === 'hip3' && !(c.hl && c.hl.dex)) return;
+      if (tab === 'perps') { /* all perps on this venue */ }
       if (q) {
-        const blob = (c.name + ' ' + c.id + ' ' + (NAMES[c.id] || '') + ' ' + (c.hl.coin || '') + ' ' + (c.hl.dex || '')).toLowerCase();
+        const blob = (c.name + ' ' + c.id + ' ' + (NAMES[c.id] || '') + ' ' + ((c.hl && c.hl.coin) || '') + ' ' + ((c.hl && c.hl.dex) || '')).toLowerCase();
         if (blob.indexOf(q) < 0) return;
       }
       const meta = liveMeta[c.id] || {};
@@ -1310,6 +1314,11 @@
     if (mktPicker.cursor < 0) mktPicker.cursor = 0;
     document.querySelectorAll('#mktPickerTabs [data-ptab]').forEach((b) => {
       b.classList.toggle('on', b.getAttribute('data-ptab') === mktPicker.tab);
+      const ptab = b.getAttribute('data-ptab');
+      if (ptab === 'hip3') b.style.display = (mktPicker.venue === 'hyperliquid') ? '' : 'none';
+    });
+    document.querySelectorAll('#mktPickerVenues [data-venue]').forEach((b) => {
+      b.classList.toggle('on', b.getAttribute('data-venue') === (mktPicker.venue || state.platform));
     });
     document.querySelectorAll('.mkt-picker-table thead th[data-sort]').forEach((th) => {
       const k = th.getAttribute('data-sort');
@@ -1323,8 +1332,10 @@
       body.innerHTML = rows.map((row, i) => {
         const c = row.c;
         const fav = isHlFav(c.id);
-        const dex = c.hl && c.hl.dex;
-        const max = (c.hl && c.hl.max) || '';
+        const plat = mktPicker.venue || state.platform;
+        const spec = coinSpec(c, plat);
+        const dex = (plat === 'hyperliquid' && c.hl && c.hl.dex) ? c.hl.dex : '';
+        const max = (spec && spec.max) || '';
         return '<tr data-coin="' + c.id + '" class="' + (i === mktPicker.cursor ? 'on' : '') + (c.id === state.coin ? ' current' : '') + '">' +
           '<td class="star"><button type="button" class="mkt-star' + (fav ? ' on' : '') + '" data-star="' + c.id + '" aria-label="Favorite">' + (fav ? '★' : '☆') + '</button></td>' +
           '<td><div class="mkt-cell-name">' + logoHtml(c.id, c.name) + '<b>' + c.name + '</b>' +
@@ -1339,7 +1350,11 @@
       }).join('');
     }
     const foot = $('mktPickerFoot');
-    if (foot) foot.textContent = rows.length + ' market' + (rows.length === 1 ? '' : 's') + ' · Enter to open on Hyperliquid';
+    if (foot) {
+      const names = { hyperliquid: 'Hyperliquid', aster: 'Aster', binance: 'Binance', mexc: 'MEXC' };
+      const vn = names[mktPicker.venue] || 'this venue';
+      foot.textContent = rows.length + ' market' + (rows.length === 1 ? '' : 's') + ' · Enter to open on ' + vn;
+    }
     if (wrap) wrap.scrollTop = scroll;
     const on = body.querySelector('tr.on');
     if (on && !(opts && opts.keepScroll)) {
@@ -1354,6 +1369,8 @@
     mktPicker.open = true;
     if (opts && opts.q != null) mktPicker.q = opts.q;
     if (!mktPicker.tab) mktPicker.tab = 'fav';
+    mktPicker.venue = (opts && opts.venue) || state.platform || 'aster';
+    if (mktPicker.venue !== 'hyperliquid' && mktPicker.tab === 'hip3') mktPicker.tab = 'all';
     scrim.hidden = false;
     const qel = $('mktPickerQ');
     if (qel) { qel.value = mktPicker.q || ''; }
@@ -1371,19 +1388,18 @@
     mktPicker.cursor = Math.max(0, Math.min(mktPicker.rows.length - 1, mktPicker.cursor + delta));
     renderMktPicker();
   }
-  function pickHlMarket(id) {
+  function pickMarket(id, plat) {
     const coin = COIN_BY_ID[id];
-    if (!coin || !coin.hl) return;
+    const venue = plat || mktPicker.venue || state.platform;
+    if (!coin || !coinAvailable(coin, venue)) return;
     closeMktPicker();
-    if (state.platform !== 'hyperliquid') {
-      state.platform = 'hyperliquid';
-      state.feePct = (state.fees && state.fees.hyperliquid != null) ? state.fees.hyperliquid : FEE_DEFAULTS.hyperliquid;
-    }
+    if (state.platform !== venue) setPlatform(venue, { skipChart: true });
     openCoin(id);
   }
+  function pickHlMarket(id) { pickMarket(id, 'hyperliquid'); }
   function confirmMktPicker() {
     const row = mktPicker.rows[mktPicker.cursor];
-    if (row && row.c) pickHlMarket(row.c.id);
+    if (row && row.c) pickMarket(row.c.id);
   }
   function bindMktPicker() {
     const scrim = $('mktPickerScrim');
@@ -1397,6 +1413,15 @@
       const b = ev.target.closest('[data-ptab]');
       if (!b) return;
       mktPicker.tab = b.getAttribute('data-ptab');
+      mktPicker.cursor = 0;
+      renderMktPicker();
+    });
+    const venues = $('mktPickerVenues');
+    if (venues) venues.addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-venue]');
+      if (!b) return;
+      mktPicker.venue = b.getAttribute('data-venue');
+      if (mktPicker.venue !== 'hyperliquid' && mktPicker.tab === 'hip3') mktPicker.tab = 'all';
       mktPicker.cursor = 0;
       renderMktPicker();
     });
@@ -1414,7 +1439,7 @@
         return;
       }
       const tr = ev.target.closest('tbody tr[data-coin]');
-      if (tr) pickHlMarket(tr.getAttribute('data-coin'));
+      if (tr) pickMarket(tr.getAttribute('data-coin'));
     });
     if (table) table.addEventListener('mousemove', (ev) => {
       const tr = ev.target.closest('tbody tr[data-coin]');
@@ -1732,7 +1757,7 @@
     loadChart();
   }
 
-  function setPlatform(id) {
+  function setPlatform(id, opts) {
     if (PLATFORMS.indexOf(id) < 0) return;
     if (state.platform === id) return;
     state.platform = id;
@@ -1750,7 +1775,7 @@
     refreshDayChange();
     if (typeof onMcPlatformChange === 'function') onMcPlatformChange(id);
     subscribeLive();
-    if (state.view === 'asset' || isDesktop()) loadChart();
+    if (!(opts && opts.skipChart) && (state.view === 'asset' || isDesktop())) loadChart();
   }
 
   /* ——— paper engine ——— */
@@ -3462,6 +3487,8 @@
     if ($('btnDeskDeposit')) $('btnDeskDeposit').onclick = resetAccount;
     if ($('btnDeskGear')) $('btnDeskGear').onclick = () => openMini('setSheet');
     bindMktPicker();
+    if (isDesktop()) { loadPosH(); bindPosResize(); }
+
     window.addEventListener('keydown', onMktPickerKeys, true);
     if ($('mktSearch')) {
       const openFromSearch = () => {
@@ -3495,6 +3522,8 @@
       const b = ev.target.closest('[data-atab="about"]');
       if (b) toggleAbout();
     });
+    if ($('btnAbout')) $('btnAbout').addEventListener('click', (ev) => { ev.preventDefault(); toggleAbout(); });
+    if ($('btnAssetSym')) $('btnAssetSym').addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); openMktPicker(); });
     if ($('obTabs')) $('obTabs').addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-obtab]');
       if (!b) return;
@@ -3770,7 +3799,7 @@
   function syncDesktopLayout() {
     const desk = isDesktop();
     document.body.classList.toggle('is-desk', desk);
-    setAboutOpen(desk ? true : state.aboutOpen);
+    setAboutOpen(false);
     if (desk) {
       if ($('orderScrim')) $('orderScrim').hidden = true;
       setRightTab(state.rightTab || 'trade');
@@ -4593,17 +4622,25 @@
     const askRows = asks.map((r) => { acc += r[1]; return [r[0], r[1], acc]; });
     acc = 0;
     const bidRows = bids.map((r) => { acc += r[1]; return [r[0], r[1], acc]; });
-    const maxTot = Math.max.apply(null, askRows.map((r) => r[2]).concat(bidRows.map((r) => r[2])).concat([1]));
+    const maxSz = Math.max.apply(null, askRows.map((r) => r[1]).concat(bidRows.map((r) => r[1])).concat([0.0001]));
     function rowHtml(r, kind) {
-      const pct = Math.max(2, Math.min(100, (r[2] / maxTot) * 100));
-      return '<button type="button" class="ob-row ' + kind + '" data-ob-px="' + r[0] + '">' +
-        '<i class="ob-bar" style="width:' + pct.toFixed(1) + '%"></i>' +
-        '<span class="px">' + fmtPrice(r[0]) + '</span><span class="sz">' + trimFixed(r[1], r[1] >= 1 ? 3 : 5) + '</span>' +
-        '<span class="tot">' + trimFixed(r[2], r[2] >= 1 ? 3 : 5) + '</span></button>';
+      const pct = Math.max(4, Math.min(100, (r[1] / maxSz) * 100));
+      const sz = trimFixed(r[1], r[1] >= 1 ? 3 : 5);
+      const px = fmtPrice(r[0]);
+      if (kind === 'ask') {
+        return '<button type="button" class="ob-row ask" data-ob-px="' + r[0] + '" title="Total ' + trimFixed(r[2], r[2] >= 1 ? 3 : 5) + '">' +
+          '<span class="ob-left"></span>' +
+          '<span class="px">' + px + '</span>' +
+          '<span class="ob-right"><i class="ob-bar" style="width:' + pct.toFixed(1) + '%"></i><span class="sz">' + sz + '</span></span></button>';
+      }
+      return '<button type="button" class="ob-row bid" data-ob-px="' + r[0] + '" title="Total ' + trimFixed(r[2], r[2] >= 1 ? 3 : 5) + '">' +
+        '<span class="ob-left"><i class="ob-bar" style="width:' + pct.toFixed(1) + '%"></i><span class="sz">' + sz + '</span></span>' +
+        '<span class="px">' + px + '</span>' +
+        '<span class="ob-right"></span></button>';
     }
-    bookEl.innerHTML = '<div class="ob-head"><span>Price</span><span class="sz">Size</span><span class="tot">Total</span></div>' +
+    bookEl.innerHTML = '<div class="ob-head"><span>Size</span><span class="px">Price</span><span>Size</span></div>' +
       askRows.map((r) => rowHtml(r, 'ask')).join('') +
-      '<div class="ob-mid"><span>' + fmtPrice(midPx, true) + '</span><span class="spr">' + (spread ? fmtPrice(spread) : '—') + '</span><span></span></div>' +
+      '<div class="ob-mid"><span></span><span class="px">' + fmtPrice(midPx, true) + '</span><span class="spr">' + (spread ? fmtPrice(spread) : '—') + '</span></div>' +
       bidRows.map((r) => rowHtml(r, 'bid')).join('');
   }
   function useObPrice(px) {
@@ -4653,23 +4690,54 @@
     return perYear * 100;
   }
 
+  function applyPosH(px) {
+    const vh = window.innerHeight || 900;
+    const h = Math.max(72, Math.min(Math.round(vh * 0.45), Math.round(px) || 180));
+    document.documentElement.style.setProperty('--pos-h', h + 'px');
+    return h;
+  }
+  function loadPosH() {
+    try {
+      const v = parseInt(localStorage.getItem('td-pos-h-v1'), 10);
+      applyPosH(isFinite(v) ? v : 180);
+    } catch (e) { applyPosH(180); }
+  }
+  function bindPosResize() {
+    const handle = $('posResize');
+    if (!handle || handle._bound) return;
+    handle._bound = true;
+    handle.addEventListener('mousedown', function (ev) {
+      if (!isDesktop()) return;
+      ev.preventDefault();
+      const startY = ev.clientY;
+      const startH = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--pos-h'), 10) || 180;
+      function move(e) {
+        applyPosH(startH - (e.clientY - startY));
+        sizeChart();
+      }
+      function up() {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        try {
+          localStorage.setItem('td-pos-h-v1', String(parseInt(getComputedStyle(document.documentElement).getPropertyValue('--pos-h'), 10) || 180));
+        } catch (e) { /* */ }
+        sizeChart();
+      }
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+  }
+
   function setAboutOpen(on) {
     state.aboutOpen = !!on;
-    const desk = isDesktop();
     const panel = $('aboutPanel');
-    const btn = document.querySelector('#assetTabs [data-atab="about"]');
+    const btns = document.querySelectorAll('#assetTabs [data-atab="about"], #btnAbout');
     const screen = $('screenAsset');
-    if (desk) {
-      if (panel) panel.classList.add('open');
-      if (btn) { btn.classList.add('on'); btn.setAttribute('aria-expanded', 'true'); }
-      if (screen) screen.classList.remove('about-open');
-      return;
-    }
     if (panel) panel.classList.toggle('open', state.aboutOpen);
-    if (btn) {
+    btns.forEach(function (btn) {
       btn.classList.toggle('on', state.aboutOpen);
       btn.setAttribute('aria-expanded', state.aboutOpen ? 'true' : 'false');
-    }
+    });
     if (screen) screen.classList.toggle('about-open', state.aboutOpen);
     requestAnimationFrame(function () {
       sizeChart();
@@ -4678,7 +4746,6 @@
     });
   }
   function toggleAbout() {
-    if (isDesktop()) return;
     setAboutOpen(!state.aboutOpen);
   }
 
@@ -4718,7 +4785,7 @@
       try { await navigator.clipboard.writeText('$' + ticker); toast('Copied $' + ticker); }
       catch (e) { toast('Could not copy'); }
     };
-    setAboutOpen(isDesktop() ? true : state.aboutOpen);
+    setAboutOpen(false);
   }
 
   /* ——— drawings ——— */

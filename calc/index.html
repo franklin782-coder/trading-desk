@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129j" />
+  <link rel="stylesheet" href="app.css?v=20261129k" />
 </head>
 <body>
   <div class="shell">
@@ -79,15 +79,19 @@
       <header class="asset-top">
         <div class="asset-head">
           <button type="button" class="icon-btn" id="btnBack" aria-label="Back">←</button>
-          <span class="logo-wrap sm" id="assetLogoWrap">
-            <img id="assetLogo" class="logo sm" alt="" />
-            <span class="logo-fb" id="assetLogoFb"></span>
-          </span>
-          <div class="asset-id">
-            <div class="asset-name"><span id="assetName">—</span><span class="lev-badge" id="assetLev">—</span><span class="xyz-badge" id="assetXyz" hidden>xyz</span></div>
-          </div>
+          <button type="button" class="asset-sym" id="btnAssetSym" aria-haspopup="dialog" aria-label="Select market">
+            <span class="logo-wrap sm" id="assetLogoWrap">
+              <img id="assetLogo" class="logo sm" alt="" />
+              <span class="logo-fb" id="assetLogoFb"></span>
+            </span>
+            <div class="asset-id">
+              <div class="asset-name"><span id="assetName">—</span><span class="lev-badge" id="assetLev">—</span><span class="xyz-badge" id="assetXyz" hidden>xyz</span></div>
+            </div>
+            <span class="asset-caret" aria-hidden="true">▾</span>
+          </button>
           <div class="asset-last"><span class="v" id="assetPx">—</span></div>
           <div class="sess-pill closed" id="sessPill" hidden><i class="sess-dot"></i><span id="sessLbl">—</span></div>
+          <button type="button" class="about-tog" id="btnAbout" data-atab="about" aria-expanded="false">About</button>
           <button type="button" class="icon-btn" id="btnChartGear" aria-label="Chart lines">☰</button>
         </div>
         <div class="asset-stats" id="assetStats">
@@ -273,6 +277,7 @@
 
     <!-- Positions -->
     <section id="screenPos" class="screen">
+      <div id="posResize" class="pos-resize" role="separator" aria-orientation="horizontal" aria-label="Resize positions"></div>
       <header class="pos-top">
         <div class="sec-title">Positions</div>
         <div class="book-tabs" id="bookTabs" role="tablist" aria-label="Book">
@@ -392,6 +397,12 @@
         </table>
       </div>
       <div class="mkt-picker-foot" id="mktPickerFoot"></div>
+      <div class="mkt-picker-venues" id="mktPickerVenues" role="tablist" aria-label="Platform">
+        <button type="button" data-venue="hyperliquid">Hyperliquid</button>
+        <button type="button" data-venue="aster">Aster</button>
+        <button type="button" data-venue="binance">Binance</button>
+        <button type="button" data-venue="mexc">MEXC</button>
+      </div>
     </div>
   </div>
 
@@ -400,11 +411,11 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="info-data.js?v=20261129j"></script>
-  <script src="info.js?v=20261129j"></script>
-  <script src="holders.js?v=20261129j"></script>
-  <script src="footprint.js?v=20261129j"></script>
-  <script src="heatmap.js?v=20261129j"></script>
-  <script src="app.js?v=20261129j"></script>
+  <script src="info-data.js?v=20261129k"></script>
+  <script src="info.js?v=20261129k"></script>
+  <script src="holders.js?v=20261129k"></script>
+  <script src="footprint.js?v=20261129k"></script>
+  <script src="heatmap.js?v=20261129k"></script>
+  <script src="app.js?v=20261129k"></script>
 </body>
 </html>
