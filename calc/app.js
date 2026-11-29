@@ -1702,7 +1702,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129o';
+    return (m && m[1]) || '20261129p';
   })();
   const featureWait = {};
   function loadScript(src) {

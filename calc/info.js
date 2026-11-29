@@ -24,7 +24,10 @@
   var WIDGET_KEY = 'td-info-widgets-v1';
   var collapsed = {};
   try { collapsed = JSON.parse(localStorage.getItem(WIDGET_KEY) || '{}') || {}; } catch (e) { collapsed = {}; }
-  function isCollapsed(id) { return !!collapsed[id]; }
+  function isCollapsed(id) {
+    if (id === 'globe' && !Object.prototype.hasOwnProperty.call(collapsed, 'globe')) return true;
+    return !!collapsed[id];
+  }
   function setCollapsed(id, on) {
     collapsed[id] = !!on;
     try { localStorage.setItem(WIDGET_KEY, JSON.stringify(collapsed)); } catch (e) { /* */ }
@@ -344,6 +347,90 @@
     });
   }
 
+  var GLOBE_CITIES = [
+    { name: 'Sydney', tz: 'Australia/Sydney', start: '10:00', end: '16:00' },
+    { name: 'Tokyo', tz: 'Asia/Tokyo', start: '09:00', end: '15:00' },
+    { name: 'Hong Kong', tz: 'Asia/Hong_Kong', start: '09:30', end: '16:00' },
+    { name: 'Singapore', tz: 'Asia/Singapore', start: '09:00', end: '17:00' },
+    { name: 'Frankfurt', tz: 'Europe/Berlin', start: '09:00', end: '17:30' },
+    { name: 'London', tz: 'Europe/London', start: '08:00', end: '16:30' },
+    { name: 'New York', tz: 'America/New_York', start: '09:30', end: '16:00' },
+    { name: 'Chicago', tz: 'America/Chicago', start: '08:30', end: '15:00' },
+    { name: 'Almaty', tz: 'Asia/Almaty', start: '09:00', end: '17:00' }
+  ];
+  function sessionOpen(city) {
+    try {
+      var parts = new Intl.DateTimeFormat('en-GB', { timeZone: city.tz, hourCycle: 'h23', weekday: 'short', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date());
+      var map = {};
+      parts.forEach(function (p) { if (p.type !== 'literal') map[p.type] = p.value; });
+      var wd = (map.weekday || '').slice(0, 3);
+      if (wd === 'Sat' || wd === 'Sun') return false;
+      var now = (+map.hour) * 60 + (+map.minute);
+      function hm(t) { var x = String(t).split(':'); return (+x[0]) * 60 + (+x[1] || 0); }
+      return now >= hm(city.start) && now < hm(city.end);
+    } catch (e) { return false; }
+  }
+  function sessionChip() {
+    var open = GLOBE_CITIES.filter(sessionOpen);
+    var label = open.length ? (open.length + ' open') : 'closed';
+    return '<span class="info-chip' + (open.length ? ' live' : '') + '">' + label + '</span>';
+  }
+  var globeWait = null;
+  function infoScriptVer() {
+    var el = document.querySelector('script[src*="info.js"]');
+    var m = el && /[?&]v=([^&]+)/.exec(el.src);
+    return (m && m[1]) || '';
+  }
+  function loadInfoScript(src) {
+    return new Promise(function (resolve, reject) {
+      var found = document.querySelector('script[src="' + src + '"]');
+      if (found) { resolve(); return; }
+      var el = document.createElement('script');
+      el.src = src;
+      el.onload = function () { resolve(); };
+      el.onerror = function () { reject(new Error('Failed to load ' + src)); };
+      document.head.appendChild(el);
+    });
+  }
+  function ensureGlobe() {
+    if (global.TDInfoGlobe) return Promise.resolve();
+    if (globeWait) return globeWait;
+    globeWait = loadInfoScript('info-globe.js?v=' + infoScriptVer());
+    return globeWait;
+  }
+  function detachGlobeHost() {
+    var gh = $('infoGlobeHost');
+    if (gh && gh.parentNode) gh.parentNode.removeChild(gh);
+    return gh;
+  }
+  function attachGlobeHost(saved) {
+    var slot = $('infoGlobeSlot');
+    if (!slot) return;
+    if (saved) slot.appendChild(saved);
+    else if (!$('infoGlobeHost')) {
+      var d = document.createElement('div');
+      d.id = 'infoGlobeHost';
+      slot.appendChild(d);
+    }
+  }
+  function syncGlobe() {
+    var host = $('infoGlobeHost');
+    if (!host) return;
+    if (!visible || isCollapsed('globe')) {
+      if (global.TDInfoGlobe) TDInfoGlobe.stop();
+      return;
+    }
+    ensureGlobe().then(function () {
+      if (!visible || isCollapsed('globe')) return;
+      var h = $('infoGlobeHost');
+      if (h && global.TDInfoGlobe) TDInfoGlobe.start(h);
+    }).catch(function (err) {
+      var h = $('infoGlobeHost');
+      if (h) h.innerHTML = '<div class="globe-wait">Globe failed to load</div>';
+      console.error(err);
+    });
+  }
+
   function render(snap) {
     lastSnap = snap;
     var root = $('infoRoot');
@@ -371,6 +458,7 @@
     var srcDown = (snap.feedStatus || []).filter(function (s) { return !s.ok; }).map(function (s) { return s.name; });
 
     var scrolls = captureScroll(root);
+    var savedGlobe = detachGlobeHost();
     var hlRows = hl.map(function (r) {
       var apr = fundApr(r.funding);
       var fundCls = (r.funding || 0) >= 0 ? 'up' : 'dn';
@@ -389,6 +477,11 @@
         '<button type="button" data-mtab="flow"' + (mobileTab === 'flow' ? ' class="on"' : '') + '>Flows</button>' +
       '</div>' +
       '<div class="info-desk" data-mtab="' + mobileTab + '">' +
+
+      panelStart('globe', 'info-w-accent-blue info-panel-globe') +
+        panelHead('globe', 'Market sessions', sessionChip(), '<span class="info-tz">3D</span>') +
+        '<div class="info-pbody info-globe-body"><div id="infoGlobeSlot"></div><div class="globe-caption">Cash-session hours in each city. The 3D globe loads only when this widget is opened.</div></div>' +
+      '</section>' +
 
       '<div class="info-col info-col-left">' +
         panelStart('cal', 'info-panel-cal info-w-accent-purple') +
@@ -463,6 +556,8 @@
 
     bindAfterRender();
     restoreScroll(root, scrolls);
+    attachGlobeHost(savedGlobe);
+    syncGlobe();
   }
 
   function bindAfterRender() {
@@ -555,6 +650,7 @@
     if (global.TDInfoData) global.TDInfoData.stop();
     if (clockTimer) { clearInterval(clockTimer); clockTimer = 0; }
     if (sparkIo) { try { sparkIo.disconnect(); } catch (e) { /* */ } sparkIo = null; }
+    if (global.TDInfoGlobe) TDInfoGlobe.stop();
   }
   function init(opts) {
     if (global.TDInfoData) global.TDInfoData.configure(opts || {});
