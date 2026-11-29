@@ -129,7 +129,7 @@
   let tradeMarks = [], tradeTipPinned = false, tradeTipGroup = null;
   let wsKind = '', wsKey = '', lastTickAt = 0, liveRaf = 0, pendingTick = null, wsRetry = 0;
   let drawTool = 'cursor', drawColor = '#3b8aff', drawings = {}, selectedDraw = null, drawUndo = {};
-  let measure = null, crosshair = null, longPressTimer = 0, chartPanOff = false, pendingTrend = null;
+  let measure = null, crosshair = null, longPressTimer = 0, chartPanOff = false, pendingTrend = null, suppressChartMenu = 0;
   let histLoading = false, histEOF = false, histGen = 0;
   let obRaw = { bids: [], asks: [] }, tape = [], obGroup = 0, obTab = 'book', obRaf = 0, obSteps = [];
   const DRAW_KEY = 'td-calc-draw-v1';
@@ -1143,10 +1143,20 @@
   }
 
   function setView(name) {
+    const prev = state.view;
     state.view = name;
+    document.body.classList.toggle('view-info', name === 'info');
+    const tradeNav = $('deskNavTrade');
+    const infoBtn = $('btnDeskInfo');
+    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info');
+    if (infoBtn) infoBtn.classList.toggle('on', name === 'info');
+    if (window.TDInfo) {
+      if (name === 'info') TDInfo.show();
+      else if (prev === 'info') TDInfo.hide();
+    }
     if (isDesktop()) {
       if (name === 'calc') setRightTab('calc');
-      else if (name === 'asset' || name === 'markets') setRightTab('trade');
+      else if (name === 'asset' || name === 'markets' || name === 'positions') setRightTab('trade');
       document.querySelectorAll('#tabbar [data-view]').forEach((b) => {
         b.classList.toggle('on', b.getAttribute('data-view') === name);
       });
@@ -1155,8 +1165,8 @@
       renderAccount();
       return;
     }
-    ['markets', 'asset', 'positions', 'calc'].forEach((v) => {
-      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc' };
+    ['markets', 'asset', 'positions', 'calc', 'info'].forEach((v) => {
+      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo' };
       const el = $(map[v]);
       if (el) el.classList.toggle('on', v === name);
     });
@@ -1453,7 +1463,11 @@
         borderColor: '#1a1a1a', timeVisible: true, secondsVisible: state.tf === '1m',
         barSpacing: 8, minBarSpacing: 0.25, rightOffset: 6
       },
-      crosshair: { vertLine: { color: '#333', labelBackgroundColor: '#222' }, horzLine: { color: '#333', labelBackgroundColor: '#222' } },
+      crosshair: {
+        mode: (window.LightweightCharts && LightweightCharts.CrosshairMode && LightweightCharts.CrosshairMode.Normal) || 0,
+        vertLine: { color: '#333', labelBackgroundColor: '#222' },
+        horzLine: { color: '#333', labelBackgroundColor: '#222' }
+      },
       localization: {
         locale: 'en-GB',
         timeFormatter: chartTimeFormatter,
@@ -2885,6 +2899,11 @@
         if (measure) { measure = null; }
         pendingTrend = null;
         selectedDraw = null;
+        if (state.view === 'info') {
+          setView(state.coin ? 'asset' : 'markets');
+          if (typing && ev.target && ev.target.blur) ev.target.blur();
+          return;
+        }
         if (drawTool !== 'cursor') setDrawTool('cursor');
         else renderDrawings();
         if (typing && ev.target && ev.target.blur) ev.target.blur();
@@ -2958,8 +2977,8 @@
         /* keep sheet closed when returning to the phone layout unless it was mid-ticket */
         if ($('orderScrim') && $('orderScrim').hidden) $('orderSheet').hidden = true;
       }
-      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc' };
-      ['markets', 'asset', 'positions', 'calc'].forEach((v) => {
+      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo' };
+      ['markets', 'asset', 'positions', 'calc', 'info'].forEach((v) => {
         const el = $(map[v]);
         if (el) el.classList.toggle('on', v === state.view);
       });
@@ -3567,6 +3586,23 @@
     if (!(ref > 0)) return true;
     return px < ref * 8 && px > ref / 8;
   }
+  function seedLiveBar(px) {
+    if (!series || bars.length || !(px > 0)) return false;
+    const t0 = bucketTime(Date.now() / 1000, state.tf);
+    if (!t0) return false;
+    const bar = { time: t0, open: px, high: px, low: px, close: px, vol: 0, quote: 0 };
+    bars = [bar];
+    try {
+      series.setData(bars);
+      showRecentBars();
+      const host = $('chart');
+      if (host) host.querySelectorAll('.chart-empty').forEach(function (el) { el.remove(); });
+      return true;
+    } catch (e) {
+      bars = [];
+      return false;
+    }
+  }
   function applyTradeTick(px, src) {
     if (!(px > 0) || !venueOk(src)) return;
     pendingTick = { px: px, src: src, t: Date.now(), coin: state.coin, gen: histGen };
@@ -3594,6 +3630,7 @@
     state.livePrice = t.px;
     state.priceStatus = 'live';
     setMeta(state.coin, { trade: t.px, px: t.px });
+    if (series && !bars.length) seedLiveBar(t.px);
     if (series && bars.length) {
       const buck = bucketTime(t.t / 1000 || Date.now() / 1000, state.tf);
       const last = bars[bars.length - 1];
@@ -3890,6 +3927,26 @@
     if (!chart) return null;
     return chart.timeScale().coordinateToTime(x);
   }
+  function timeAtXGuess(x) {
+    const raw = timeAtX(x);
+    if (typeof raw === 'number' && isFinite(raw)) return raw;
+    if (!chart) return null;
+    const list = bars || [];
+    if (list.length >= 2) {
+      const x0 = xAtTime(list[0].time);
+      const x1 = xAtTime(list[list.length - 1].time);
+      if (x0 != null && x1 != null && x1 !== x0) {
+        return list[0].time + (list[list.length - 1].time - list[0].time) * (x - x0) / (x1 - x0);
+      }
+    }
+    if (list.length === 1) {
+      const x1 = xAtTime(list[0].time);
+      const step = tfSeconds(state.tf) || 60;
+      const spacing = (chart.timeScale().options() || {}).barSpacing || 8;
+      if (x1 != null && spacing > 0) return list[0].time + ((x - x1) / spacing) * step;
+    }
+    return null;
+  }
   function priceAtY(y) {
     if (!series) return null;
     const p = series.coordinateToPrice(y);
@@ -3970,18 +4027,24 @@
     }
     return (x >= 10 ? x.toFixed(3) : x.toFixed(4)).replace(/\.?0+$/, '');
   }
+  function measurePointTime(pt) {
+    if (!pt) return null;
+    if (typeof pt.time === 'number' && isFinite(pt.time)) return pt.time;
+    return timeAtXGuess(pt.x);
+  }
   function measureRangeStats(m) {
     const p1 = m.a.price, p2 = m.b.price;
     const dp = (p2 || 0) - (p1 || 0);
     const pct = p1 ? (dp / p1) * 100 : 0;
     const up = dp >= 0;
     let barsN = 0, dur = '', volSum = 0, hasVol = false, quoteSum = 0, hasQuote = false;
-    if (m.a.time != null && m.b.time != null) {
-      const lo = Math.min(m.a.time, m.b.time), hi = Math.max(m.a.time, m.b.time);
-      const dt = hi - lo;
+    const t1 = measurePointTime(m.a), t2 = measurePointTime(m.b);
+    if (t1 != null && t2 != null) {
+      const lo = Math.min(t1, t2), hi = Math.max(t1, t2);
+      const dt = Math.abs(hi - lo);
       const step = (bars.length >= 2) ? Math.abs(bars[bars.length - 1].time - bars[bars.length - 2].time) : tfSeconds(state.tf);
-      barsN = step ? Math.max(1, Math.round(dt / step)) : 0;
-      dur = fmtDuration(dt);
+      barsN = step ? Math.max(1, Math.round(dt / step) || 1) : 1;
+      dur = fmtDuration(dt) || '0s';
       (bars || []).forEach(function (b) {
         if (!b || b.time < lo || b.time > hi) return;
         if (b.quote > 0) { quoteSum += b.quote; hasQuote = true; }
@@ -4020,22 +4083,36 @@
     const abs = Math.abs(st.dp);
     const d = priceDecimals(abs || st.dp || 1);
     const body = abs.toFixed(d).replace(/\.0+$/, '').replace(/(\.[1-9]*)0+$/, '$1');
-    const sign = st.dp > 0 ? '' : (st.dp < 0 ? '-' : '');
-    const pctSign = st.pct > 0 ? '' : (st.pct < 0 ? '-' : '');
+    const sign = st.dp > 0 ? '+' : (st.dp < 0 ? '-' : '');
+    const pctSign = st.pct > 0 ? '+' : (st.pct < 0 ? '-' : '');
     const line1 = sign + body + ' (' + pctSign + Math.abs(st.pct).toFixed(2) + '%)' + (st.ticks ? ' , ' + st.ticks : '');
-    const line2 = (st.barsN ? (st.barsN + ' bars') : '') + (st.dur ? ((st.barsN ? ', ' : '') + st.dur) : '');
-    const line3 = st.vol > 0 ? ('Vol ' + fmtMeasVol(st.vol)) : '';
+    const line2 = (st.barsN ? (st.barsN + ' bars') : '—') + (st.dur ? (', ' + st.dur) : '');
+    const line3 = 'Vol ' + (st.vol > 0 ? fmtMeasVol(st.vol) : '—');
+    /* Estimate box size so we can clamp/flip and keep every line on-screen. */
+    const lines = [line1, line2, line3];
+    let maxChars = 0;
+    lines.forEach(function (s) { if (s.length > maxChars) maxChars = s.length; });
+    const boxW = Math.min(Math.max(w - 16, 80), Math.ceil(maxChars * 7.4) + 22);
+    const boxH = 16 * lines.length + 14;
     const cx = rx + rw / 2;
-    /* label above when measuring up, below when measuring down */
-    const above = st.up;
-    const top = above ? (ry - 8) : (ry + rh + 8);
-    const trans = above ? 'translate(-50%,-100%)' : 'translate(-50%,0)';
-    let left = cx;
-    left = Math.max(8, Math.min(w - 8, left));
-    let html = '<div class="meas-lab' + (st.up ? '' : ' dn') + '" style="left:' + left + 'px;top:' + top + 'px;transform:' + trans + '">';
+    const pad = 6;
+    let top;
+    if (st.up) {
+      top = ry - 8 - boxH;
+      if (top < pad) top = Math.min(h - boxH - pad, ry + rh + 8);
+    } else {
+      top = ry + rh + 8;
+      if (top + boxH > h - pad) top = Math.max(pad, ry - 8 - boxH);
+    }
+    if (top < pad) top = pad;
+    if (top + boxH > h - pad) top = Math.max(pad, h - boxH - pad);
+    let left = cx - boxW / 2;
+    if (left < pad) left = pad;
+    if (left + boxW > w - pad) left = Math.max(pad, w - boxW - pad);
+    let html = '<div class="meas-lab' + (st.up ? '' : ' dn') + '" style="left:' + left + 'px;top:' + top + 'px;width:' + boxW + 'px;transform:none">';
     html += '<span>' + line1 + '</span>';
-    if (line2) html += '<span>' + line2 + '</span>';
-    if (line3) html += '<span>' + line3 + '</span>';
+    html += '<span>' + line2 + '</span>';
+    html += '<span>' + line3 + '</span>';
     html += '</div>';
     return html;
   }
@@ -4230,6 +4307,19 @@
         releasePinch();
         return;
       }
+      /* Right-click cancels an active or finished measure; no browser menu. */
+      if (ev.button === 2 || ev.button === 3) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        suppressChartMenu = Date.now();
+        if (measure) {
+          measure = null;
+          start = null;
+          renderDrawings();
+          if (drawTool === 'cursor') restoreChartInteractive();
+        }
+        return;
+      }
       if (ev.target.closest && (ev.target.closest('#chartTools') || ev.target.closest('.tv-x'))) {
         restoreChartInteractive();
         return;
@@ -4262,7 +4352,7 @@
         ev.stopPropagation();
         setChartInteractive(false);
         try { if (ev.pointerId != null) host.setPointerCapture(ev.pointerId); } catch (e) { /* */ }
-        const price = priceAtY(pt.y), time = timeAtX(pt.x);
+        const price = priceAtY(pt.y), time = timeAtXGuess(pt.x);
         measure = { a: { x: pt.x, y: pt.y, price: price, time: time }, b: null, live: true };
         renderDrawings();
         return;
@@ -4283,7 +4373,7 @@
         ev.preventDefault();
         const pt = localXY(ev, host);
         if (start && Math.hypot(pt.x - start.x, pt.y - start.y) > 8) moved = true;
-        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtX(pt.x) };
+        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtXGuess(pt.x) };
         renderDrawings();
         return;
       }
@@ -4292,7 +4382,7 @@
       if (Math.hypot(pt.x - start.x, pt.y - start.y) > 8) moved = true;
       if (measure && measure.a) {
         ev.preventDefault();
-        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtX(pt.x) };
+        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtXGuess(pt.x) };
         renderDrawings();
         return;
       }
@@ -4340,7 +4430,7 @@
       const pt = localXY(ev, host);
       cancelLongPress();
       if (measure && measure.a) {
-        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtX(pt.x) };
+        measure.b = { x: pt.x, y: pt.y, price: priceAtY(pt.y), time: timeAtXGuess(pt.x) };
         const dx = measure.b.x - measure.a.x, dy = measure.b.y - measure.a.y;
         if (!moved && Math.hypot(dx, dy) < 6) measure = null;
         else measure.live = false;
@@ -4447,9 +4537,22 @@
     });
     host.addEventListener('pointermove', onHover);
     host.addEventListener('pointerleave', onLeave);
-    host.addEventListener('contextmenu', (ev) => {
-      if (drawTool !== 'cursor' || crosshair) ev.preventDefault();
-    });
+    function onChartContextMenu(ev) {
+      const over = !!(host && (ev.target === host || (host.contains && host.contains(ev.target))));
+      const block = !!(measure || (suppressChartMenu && Date.now() - suppressChartMenu < 1500) || ev.shiftKey && over || drawTool !== 'cursor' || crosshair);
+      if (block) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+      if (measure && (over || ev.button === 2 || ev.which === 3)) {
+        measure = null;
+        start = null;
+        renderDrawings();
+        if (drawTool === 'cursor') restoreChartInteractive();
+      }
+    }
+    host.addEventListener('contextmenu', onChartContextMenu, true);
+    window.addEventListener('contextmenu', onChartContextMenu, true);
     window.pendingTrendRef = function () { return pendingTrend; };
   }
 
@@ -4548,6 +4651,13 @@
     loadSaved();
     hookCloudSync();
     bind();
+    if (window.TDInfo) {
+      TDInfo.init({
+        coins: COINS.map((c) => ({ id: c.id, label: c.label || c.id, hl: c.hl || null }))
+      });
+    }
+    if ($('btnDeskInfo')) $('btnDeskInfo').onclick = () => setView('info');
+    if ($('btnInfoClose')) $('btnInfoClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     syncDesktopLayout();
     renderTf();
     renderAll();

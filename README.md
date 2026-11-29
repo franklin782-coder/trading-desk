@@ -26,6 +26,12 @@ Risk/journal concepts adapted from [galleonlabs/hypergrok-trading-desk](https://
 
 Plain static HTML/CSS/JS with no build step. `js/engine.js` holds the pure indicator and bot logic (it also runs in Node), and `js/app.js` holds the UI, data feed and orchestration.
 
+
+
+## Live site
+
+The live app is the paper trading desk at [`calc/`](calc/) (including the **Инфо** tab). The old **◆ MAIN DESK** and **▲ STOCKS** pages were removed from the public navigation on 2026-11-29. They are saved on branch `archive/trading-desk-stocks-2026-11-29` and in [`archive/trading-desk-stocks/`](archive/trading-desk-stocks/).
+
 ## Search
 - **Main desk:** search any Hyperliquid perp (autocomplete from `meta`/`metaAndAssetCtxs`). Picking a coin subscribes its WS feeds, loads `candleSnapshot`, opens it in the big chart, and queues it for the bots to discuss.
 - Keyboard: `/` focuses search, ↑/↓ moves through results, Enter opens one, Esc closes the dropdown.

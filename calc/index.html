@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261127a" />
+  <link rel="stylesheet" href="app.css?v=20261129a" />
 </head>
 <body>
   <div class="shell">
@@ -22,9 +22,8 @@
         <span class="desk-sub">demo</span>
       </div>
       <nav class="desk-nav" aria-label="Site">
-        <a href="../">Main Desk</a>
-        <a href="../stocks.html">Stocks</a>
-        <a href="./" class="on">Trade</a>
+        <a href="./" class="on" id="deskNavTrade">Trade</a>
+        <button type="button" id="btnDeskInfo">Инфо</button>
       </nav>
       <div class="desk-bal">
         <div>
@@ -260,11 +259,20 @@
       <div id="posList" class="pos-list"></div>
     </section>
 
+    <section id="screenInfo" class="screen">
+      <header class="info-top">
+        <div class="sec-title">Инфо</div>
+        <button type="button" id="btnInfoClose">Назад</button>
+      </header>
+      <div id="infoRoot" class="info-root"></div>
+    </section>
+
     <nav class="tabbar" id="tabbar" aria-label="App">
       <button type="button" data-view="markets" class="on">Markets</button>
       <button type="button" data-view="asset">Trade</button>
       <button type="button" data-view="calc">Calc</button>
       <button type="button" data-view="positions">Positions</button>
+      <button type="button" data-view="info">Инфо</button>
     </nav>
   </div>
 
@@ -294,7 +302,6 @@
     <p class="set-note">This is paper trading in your browser. Orders are not sent to Aster, Hyperliquid, Binance or MEXC.</p>
     <div class="auth-settings" data-auth-chip data-auth-size="full"></div>
     <label class="fee-edit">Taker fee, % / side <input id="feePct" inputmode="decimal" aria-label="Fee percent" /></label>
-    <a class="desk-link" href="../">← Trading Desk</a>
     <button type="button" class="save-btn" id="btnSetDone">Done</button>
   </div>
 
@@ -303,6 +310,8 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="app.js?v=20261127a"></script>
+  <script src="info-data.js?v=20261129a"></script>
+  <script src="info.js?v=20261129a"></script>
+  <script src="app.js?v=20261129a"></script>
 </body>
 </html>
