@@ -1843,3 +1843,80 @@ body.multi-chart .chart-pane .vp-layer { position: absolute; inset: 0; }
   .pos-resize { display: none !important; }
   .mkt-picker-venues { flex-wrap: wrap; }
 }
+
+/* ===== Quant tab ===== */
+#screenQuant { display: none; }
+#screenQuant.on {
+  display: flex; flex-direction: column;
+  min-height: calc(100dvh - 58px - var(--safe-b));
+  max-height: calc(100dvh - 58px - var(--safe-b));
+  overflow: hidden; background: #0b0b0f;
+}
+.quant-top { display: none; }
+#quantRoot { flex: 1; min-height: 0; overflow: auto; padding: 8px; }
+.quant-desk {
+  display: grid; grid-template-columns: 1fr; gap: 8px; min-height: 100%;
+}
+.quant-card {
+  display: flex; flex-direction: column; min-width: 0; min-height: 220px;
+  background: #101018; border: 1px solid #1c1c28; border-radius: 8px;
+  box-shadow: inset 2px 0 0 #00ff9c;
+}
+#qFund.quant-card { box-shadow: inset 2px 0 0 #4ea2ff; }
+#qCot.quant-card { box-shadow: inset 2px 0 0 #b18cff; }
+.quant-h {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  height: auto; min-height: 32px; padding: 6px 10px;
+  border-bottom: 1px solid #1c1c28; flex: none;
+}
+.quant-h h2 {
+  margin: 0; flex: 1; font-size: 11px; font-weight: 800;
+  letter-spacing: .1em; text-transform: uppercase; color: #d8d8e8;
+}
+.quant-sub { font-size: 10px; color: #6a6a80; font-weight: 700; letter-spacing: .04em; }
+.quant-h select {
+  height: 24px; background: #14141c; color: #eee; border: 1px solid #2a2a3a;
+  border-radius: 6px; font-size: 11px; font-weight: 700; padding: 0 6px;
+}
+.quant-tf { display: flex; gap: 4px; }
+.quant-tf button {
+  height: 22px; padding: 0 8px; border-radius: 999px; background: #16161c; color: #8a8a8a;
+  border: 1px solid #2a2a3a; font-size: 10px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase;
+}
+.quant-tf button.on { color: #00ff9c; border-color: #146b45; background: rgba(0,255,156,.08); }
+.quant-stat {
+  padding: 6px 10px 0; font-size: 11px; color: #9a9ab0; flex: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.quant-stat b { color: #e8e8ef; font-weight: 700; }
+.quant-legend { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 10px 0; font-size: 10px; font-weight: 700; }
+.qn { letter-spacing: .04em; }
+.qn.g { color: #00ff9c; }
+.qn.p { color: #b18cff; }
+.qn.b { color: #4ea2ff; }
+.quant-cv { flex: 1; width: 100%; min-height: 160px; display: block; }
+@media (min-width: 1024px) {
+  #screenQuant {
+    display: none !important;
+    grid-area: 2 / 1 / 4 / 4;
+    z-index: 8;
+    flex-direction: column;
+    min-height: 0; max-height: none;
+    overflow: hidden; background: #0b0b0f;
+    border-top: 1px solid #1a1a22;
+  }
+  body.view-quant #screenQuant { display: flex !important; }
+  body.view-quant .quant-top { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #1a1a22; flex: none; min-height: 40px; }
+  body.view-quant #btnQuantClose { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 6px; background: #161616; color: #ddd; font-size: 11px; font-weight: 700; border: 0; cursor: pointer; }
+  #quantRoot { padding: 8px 10px 10px; overflow: hidden; }
+  .quant-desk {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    height: 100%; overflow: hidden;
+  }
+  .quant-card { min-height: 0; }
+}
+@media (max-width: 1023px) {
+  .quant-top { display: none; }
+}
