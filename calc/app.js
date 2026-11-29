@@ -1634,13 +1634,20 @@
     const prev = state.view;
     state.view = name;
     document.body.classList.toggle('view-info', name === 'info');
+    document.body.classList.toggle('view-holders', name === 'holders');
     const tradeNav = $('deskNavTrade');
     const infoBtn = $('btnDeskInfo');
-    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info');
+    const holdBtn = $('btnDeskHolders');
+    if (tradeNav) tradeNav.classList.toggle('on', name !== 'info' && name !== 'holders');
     if (infoBtn) infoBtn.classList.toggle('on', name === 'info');
+    if (holdBtn) holdBtn.classList.toggle('on', name === 'holders');
     if (window.TDInfo) {
       if (name === 'info') TDInfo.show();
       else if (prev === 'info') TDInfo.hide();
+    }
+    if (window.TDHolders) {
+      if (name === 'holders') TDHolders.show();
+      else if (prev === 'holders') TDHolders.hide();
     }
     if (isDesktop()) {
       if (name === 'calc') setRightTab('calc');
@@ -1653,8 +1660,8 @@
       renderAccount();
       return;
     }
-    ['markets', 'asset', 'positions', 'calc', 'info'].forEach((v) => {
-      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo' };
+    ['markets', 'asset', 'positions', 'calc', 'info', 'holders'].forEach((v) => {
+      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo', holders: 'screenHolders' };
       const el = $(map[v]);
       if (el) el.classList.toggle('on', v === name);
     });
@@ -1709,6 +1716,7 @@
     setView('asset');
     renderAll();
     if (typeof onMcCoinChange === 'function') onMcCoinChange(id);
+    if (window.TDHolders) TDHolders.setCoin(id);
     refreshPrice({ fillEntry: true, quiet: true });
     if (coin.aster && coin.aster.symbol && state.platform === 'aster') refreshAsterOi(coin.aster.symbol, coin.id).catch(function () {});
     if (isBinance() && coin.binance && coin.binance.symbol) refreshBinanceStats(coin.binance.symbol, coin.id).catch(function () {});
@@ -2411,11 +2419,13 @@
         showRecentBars();
         try { if (chart) chart.priceScale('right').applyOptions({ autoScale: true }); } catch (e) { /* */ }
       });
-      subscribeLive();
-      renderOverlay(); renderDrawings(); renderSessionMarks();
-      refreshTradeMarkers();
-      renderLiveSrc();
-      renderAssetHead();
+      if (!background) subscribeLive();
+      if (!background) {
+        renderOverlay(); renderDrawings(); renderSessionMarks();
+        refreshTradeMarkers();
+        renderLiveSrc();
+        renderAssetHead();
+      }
     } else {
       bars = [];
       try { series.setData([]); } catch (e) { /* */ }
@@ -2460,13 +2470,15 @@
       subscribeLive();
       if (typeof subscribeMcExtras === 'function') subscribeMcExtras();
     }
-    renderOverlay();
-    renderDrawings();
-    renderSessionMarks();
-    refreshTradeMarkers();
-    renderLiveSrc();
-    renderAssetHead();
-    if (!background) schedulePrefetch();
+    if (!background) {
+      renderOverlay();
+      renderDrawings();
+      renderSessionMarks();
+      refreshTradeMarkers();
+      renderLiveSrc();
+      renderAssetHead();
+      schedulePrefetch();
+    }
     if (typeof isMulti === 'function' && isMulti() && typeof mcRuntime !== 'undefined') {
       mcRuntime.forEach(function (p) { if (typeof renderPaneDecor === 'function') renderPaneDecor(p); });
     }
@@ -4792,6 +4804,36 @@
     });
     if (measure && measure.a && measure.b) svg += measureSvg(measure, w, h);
     let extra = '';
+    if (window.TDHolders && typeof TDHolders.chartItems === 'function') {
+      const items = TDHolders.chartItems(currentCoin()) || {};
+      (items.entries || []).forEach(function (e) {
+        let y = yAt(e.px);
+        let off = '';
+        if (y == null && series && h > 0) {
+          const pTop = series.coordinateToPrice(0);
+          const pBot = series.coordinateToPrice(h);
+          if (pTop != null && pBot != null) {
+            const hi = Math.max(pTop, pBot), lo = Math.min(pTop, pBot);
+            if (e.px >= hi) { y = 28; off = ' ↑'; }
+            else if (e.px <= lo) { y = h - 10; off = ' ↓'; }
+          }
+        } else if (y != null) {
+          if (y < 4) { y = 28; off = ' ↑'; }
+          else if (y > h - 4) { y = h - 10; off = ' ↓'; }
+        }
+        if (y == null) return;
+        svg += '<line class="wal-mark" x1="0" y1="' + y + '" x2="' + (w - 48) + '" y2="' + y + '" stroke="' + e.color + '" stroke-width="1.2" stroke-dasharray="4 3"/>';
+        extra += '<div class="wal-lab" style="top:' + y + 'px;background:' + e.color + '">' + e.label + ' · ' + (e.side || '') + ' @ ' + fmtPrice(e.px, false, currentCoin()) + off + '</div>';
+      });
+      (items.fills || []).forEach(function (f) {
+        const x = (f.t ? xAtTime(f.t) : null), y = yAt(f.px);
+        if (x == null || y == null) return;
+        const up = (f.side === 'buy' || f.side === 'B' || f.side === 'long');
+        const col = f.color || (up ? '#86e8a8' : '#f6465d');
+        const dy = up ? 7 : -7;
+        svg += '<polygon points="' + x + ',' + (y + dy) + ' ' + (x - 5) + ',' + y + ' ' + (x + 5) + ',' + y + '" fill="' + col + '"/>';
+      });
+    }
     svg += '</svg>';
     if (measure && measure.a && measure.b) extra += measureLabelHtml(measure, w, h);
     host.innerHTML = svg + extra;
@@ -5926,6 +5968,12 @@
     startMcPoll();
     if (prevLayout === '1' && L.id !== '1' && active && active.chart) {
       requestAnimationFrame(function () { sizeChart(); renderOverlay(); renderDrawings(); renderSessionMarks(); });
+      setTimeout(function () {
+        if (mc.layout !== L.id) return;
+        sizeChart();
+        renderOverlay(); renderDrawings(); renderSessionMarks();
+        if (typeof paintOtherPaneDecor === 'function') paintOtherPaneDecor();
+      }, 250);
     }
     if (L.id === '1') {
       requestAnimationFrame(function () {
@@ -5984,6 +6032,11 @@
       state.coin = snap.coin;
       state.platform = snap.platform;
       state.tf = snap.tf;
+      try {
+        renderAssetHead();
+        renderOverlay(); renderDrawings(); renderSessionMarks();
+        if (typeof paintOtherPaneDecor === 'function') paintOtherPaneDecor();
+      } catch (e) { /* */ }
     } else if (pane.i === mc.active) {
       state.coin = want.coin;
       state.platform = want.platform;
@@ -6017,6 +6070,7 @@
     placeChartChrome();
     renderTf();
     renderAll();
+    if (window.TDHolders) TDHolders.setCoin(pane.coin);
     if (pane.chart && pane.bars && pane.bars.length) {
       sizeChart();
       refreshTradeMarkers();
@@ -6347,8 +6401,27 @@
         coins: COINS.map((c) => ({ id: c.id, label: c.label || c.id, hl: c.hl || null }))
       });
     }
+    if (window.TDHolders) {
+      TDHolders.init({
+        getCoin: function () { return currentCoin(); },
+        toast: toast,
+        onChartChange: function () {
+          renderDrawings();
+          renderOverlay();
+        }
+      });
+    }
+    if ($('deskNavTrade')) {
+      $('deskNavTrade').addEventListener('click', function (ev) {
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
+        ev.preventDefault();
+        setView(state.coin ? 'asset' : 'markets');
+      });
+    }
     if ($('btnDeskInfo')) $('btnDeskInfo').onclick = () => setView('info');
     if ($('btnInfoClose')) $('btnInfoClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
+    if ($('btnDeskHolders')) $('btnDeskHolders').onclick = () => setView('holders');
+    if ($('btnHoldersClose')) $('btnHoldersClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     syncDesktopLayout();
     renderTf();
     renderAll();

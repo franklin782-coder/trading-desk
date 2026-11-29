@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129g" />
+  <link rel="stylesheet" href="app.css?v=20261129h" />
 </head>
 <body>
   <div class="shell">
@@ -24,6 +24,7 @@
       <nav class="desk-nav" aria-label="Site">
         <a href="./" class="on" id="deskNavTrade">Trade</a>
         <button type="button" id="btnDeskInfo">Info</button>
+        <button type="button" id="btnDeskHolders">Holders</button>
       </nav>
       <div class="desk-bal">
         <div>
@@ -286,6 +287,14 @@
       <div id="infoRoot" class="info-root"></div>
     </section>
 
+    <section id="screenHolders" class="screen">
+      <header class="info-top">
+        <div class="sec-title">Holders</div>
+        <button type="button" id="btnHoldersClose">Back</button>
+      </header>
+      <div id="holdersRoot" class="holders-root"></div>
+    </section>
+
 
     <nav class="tabbar" id="tabbar" aria-label="App">
       <button type="button" data-view="markets" class="on">Markets</button>
@@ -293,6 +302,7 @@
       <button type="button" data-view="calc">Calc</button>
       <button type="button" data-view="positions">Positions</button>
       <button type="button" data-view="info">Info</button>
+      <button type="button" data-view="holders">Holders</button>
     </nav>
   </div>
 
@@ -365,8 +375,9 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="info-data.js?v=20261129g"></script>
-  <script src="info.js?v=20261129g"></script>
-  <script src="app.js?v=20261129g"></script>
+  <script src="info-data.js?v=20261129h"></script>
+  <script src="info.js?v=20261129h"></script>
+  <script src="holders.js?v=20261129h"></script>
+  <script src="app.js?v=20261129h"></script>
 </body>
 </html>
