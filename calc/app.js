@@ -637,6 +637,87 @@
     }, 700);
   }
 
+  function maxLevForNotional(notional) {
+    const absMax = levMax();
+    const n = Number(notional) || 0;
+    if (!(n > 0)) return absMax;
+    const id = currentCoin().id;
+    if (isHl()) {
+      const tiers = hlTiers[id];
+      if (!Array.isArray(tiers) || !tiers.length) return absMax;
+      let hit = null;
+      tiers.forEach(function (t) {
+        if (n >= Number(t.lower) && (!hit || Number(t.lower) >= Number(hit.lower))) hit = t;
+      });
+      const v = hit && hit.maxLev > 0 ? hit.maxLev : absMax;
+      return Math.max(1, Math.min(absMax, v));
+    }
+    if (isMexc()) {
+      const spec = coinSpec() || {};
+      const px = plannedEntry() || displayPx(state.coin);
+      const tiers = mexcTiers[id] || spec.tiers || [];
+      const list = tiers.length ? tiers : (spec.maxVol > 0 ? [{ maxVol: spec.maxVol, maxLeverage: spec.max }] : []);
+      if (!list.length || !(px > 0) || !(spec.contractSize > 0)) return absMax;
+      const fits = list.filter(function (row) {
+        const cap = Number(row.maxVol) * spec.contractSize * px;
+        return cap + 1e-8 >= n;
+      });
+      const pool = fits.length ? fits : list;
+      const v = Math.max.apply(null, pool.map(function (row) { return Number(row.maxLeverage || spec.max || 1); }));
+      return Math.max(1, Math.min(absMax, v || absMax));
+    }
+    const rows = isBinance() ? binanceBrackets[id] : asterBrackets[id];
+    if (!Array.isArray(rows) || !rows.length) return absMax;
+    const fits = rows.filter(function (r) { return Number(r.cap) + 1e-8 >= n; });
+    const pool = fits.length ? fits : rows;
+    const v = Math.max.apply(null, pool.map(function (r) { return Number(r.max || 1); }));
+    return Math.max(1, Math.min(absMax, v || absMax));
+  }
+  function effectiveLevMax() {
+    const notional = (state.margin || 0) * (state.lev || 1);
+    return Math.max(1, Math.min(levMax(), maxLevForNotional(notional)));
+  }
+  function wouldExceedLimit() {
+    const lim = sizeLimit();
+    const notional = (state.margin || 0) * (state.lev || 1);
+    if (lim.available && !lim.uncapped && lim.cap > 0 && notional > lim.cap + 1e-6) return true;
+    if (state.lev > effectiveLevMax() + 1e-9) return true;
+    if (lim.available && !lim.uncapped && lim.maxMargin >= 0 && state.margin > lim.maxMargin + 1e-6) return true;
+    return false;
+  }
+  function venueLimitMessage() {
+    const lim = sizeLimit();
+    const allowed = effectiveLevMax();
+    if (state.lev > allowed) return 'Max leverage at this size is ' + allowed + 'x.';
+    if (lim.available && !lim.uncapped && lim.cap > 0 && (state.margin || 0) * (state.lev || 1) > lim.cap + 1e-6) {
+      return 'Max position at ' + state.lev + 'x is ' + fmtCap(lim.cap) + ' (max margin ' + fmtMaxMargin(lim.maxMargin) + ').';
+    }
+    if (lim.available && !lim.uncapped && lim.maxMargin >= 0 && state.margin > lim.maxMargin + 1e-6) {
+      return 'Max margin at ' + state.lev + 'x is ' + fmtMaxMargin(lim.maxMargin) + '.';
+    }
+    if (state.margin > freeMargin() + 1e-8) return 'Not enough available margin.';
+    return '';
+  }
+  function enforceVenueLimits({ flash } = {}) {
+    let downgraded = false;
+    const intended = (state.margin || 0) * (state.lev || 1);
+    const allowed = maxLevForNotional(intended);
+    if (state.lev > allowed) {
+      state.lev = allowed;
+      downgraded = true;
+      if (flash) flashMarginMax('Max ' + allowed + 'x at this size');
+    }
+    const capped = clampMarginToLimit({ flash: flash && !downgraded });
+    const free = freeMargin();
+    let clipped = false;
+    if (state.margin > free + 1e-9) {
+      state.margin = Math.max(0, Math.floor(free * 100) / 100);
+      clipped = true;
+      if (flash && !downgraded && !capped) flashMarginMax('Max available ' + fmtUsd(state.margin));
+    }
+    return downgraded || capped || clipped;
+  }
+
   function validBase() { return state.margin > 0 && plannedEntry() > 0 && state.lev >= 1; }
   function plannedEntry() {
     if (state.typ === 'limit' && state.limitPx > 0) return state.limitPx;
@@ -1044,7 +1125,8 @@
           cap: Number(row.bracketNotionalCap)
         }));
       });
-      clampMarginToLimit({ flash: false });
+      enforceVenueLimits({ flash: false });
+      renderOrder();
     } catch (e) { /* snapshot */ }
   }
 
@@ -1216,7 +1298,7 @@
     resetOrderBook();
     state.lev = clampLev(state.lev);
     if (isMexc()) state.feePct = effectiveFeePct();
-    clampMarginToLimit({ flash: false });
+    enforceVenueLimits({ flash: false });
     saveCalc();
     setView('asset');
     renderAll();
@@ -1237,7 +1319,7 @@
     }
     state.lev = clampLev(state.lev);
     state.livePrice = null;
-    clampMarginToLimit({ flash: true });
+    enforceVenueLimits({ flash: true });
     saveCalc();
     renderAll();
     refreshPrice({ fillEntry: true, quiet: true });
@@ -1256,11 +1338,23 @@
 
   function placeOrder() {
     err('');
+    const inp = $('amtInput');
+    if (inp && (focused.has(inp) || marginDraft != null)) {
+      const typed = parseNum(inp.value);
+      if (isFinite(typed) && typed >= 0) state.margin = typed;
+    }
     const c = currentCoin();
     const entry = plannedEntry();
     if (!(state.margin > 0)) { err('Enter a margin amount.'); return; }
     if (!(entry > 0)) { err('No price yet.'); return; }
-    clampMarginToLimit({ flash: true });
+    const over = wouldExceedLimit();
+    enforceVenueLimits({ flash: true });
+    if (over) {
+      const msg = venueLimitMessage() || ('Max position at ' + state.lev + 'x is above the venue limit.');
+      err(msg);
+      renderOrder();
+      return;
+    }
     if (state.margin > freeMargin() + 1e-8) { err('Not enough available margin.'); return; }
     const q = qty();
     if (!(q > 0)) { err('Size is too small.'); return; }
@@ -2305,7 +2399,7 @@
   async function refreshVenueLimits() {
     await Promise.all([refreshBinanceLimits(), refreshMexcLimits()]);
     state.lev = clampLev(state.lev);
-    clampMarginToLimit({ flash: false });
+    enforceVenueLimits({ flash: false });
     if (isMexc()) state.feePct = effectiveFeePct();
     renderOrder();
   }
@@ -2430,9 +2524,9 @@
       $('amtSub').textContent = 'Margin ' + fmtUsd(state.margin || 0) + ' · Position ' + fmtUsd(posNotional) + qtyBit;
     }
     if ($('amtBox')) $('amtBox').classList.toggle('on', !!state.amountOn);
-    const max = levMax();
+    const max = effectiveLevMax();
     const range = $('levRange');
-    if (range) { range.max = max; range.value = state.lev; }
+    if (range) { range.max = String(max); range.value = String(state.lev); }
     const pill = $('levPill');
     if (pill) {
       pill.textContent = state.lev + 'x';
@@ -2441,12 +2535,25 @@
     }
     if ($('maxHint')) $('maxHint').textContent = 'max ' + max + 'x';
     const lim = sizeLimit();
+    const over = wouldExceedLimit();
+    const capTxt = !lim.available
+      ? ''
+      : (lim.uncapped
+        ? ('No notional cap at ' + state.lev + 'x')
+        : ('Max ' + fmtMaxMargin(lim.maxMargin) + ' margin · ' + fmtCap(lim.cap) + ' position at ' + state.lev + 'x' + limitsSourceNote()));
+    const amtMax = $('amtMax');
+    if (amtMax) {
+      amtMax.textContent = !lim.available
+        ? ''
+        : (lim.uncapped
+          ? ('No notional cap at ' + state.lev + 'x')
+          : ('Max size ' + fmtCap(lim.cap) + ' at ' + state.lev + 'x'));
+      amtMax.classList.toggle('warn', over);
+    }
     const line = $('maxLine');
     if (line) {
-      line.classList.remove('warn');
-      if (!lim.available) line.textContent = '';
-      else if (lim.uncapped) line.textContent = 'No extra margin cap at ' + state.lev + 'x';
-      else line.textContent = 'Max position at ' + state.lev + 'x: ' + fmtCap(lim.cap) + ' (max margin ' + fmtMaxMargin(lim.maxMargin) + ')' + limitsSourceNote();
+      line.classList.toggle('warn', over);
+      line.textContent = capTxt;
     }
     const liq = liqPrice();
     if ($('estLiq')) $('estLiq').textContent = isFinite(liq) ? fmtPrice(liq, true) : '—';
@@ -2476,7 +2583,14 @@
     const go = $('btnSubmit');
     if (go) {
       go.textContent = sideWord + ' ' + c.name;
-      go.className = 'submit ' + (state.side === 'short' ? 'short' : 'long');
+      go.className = 'submit ' + (state.side === 'short' ? 'short' : 'long') + (over ? ' is-off' : '');
+      go.disabled = !!over;
+    }
+    if (over) {
+      const msg = venueLimitMessage();
+      if (msg) err(msg);
+    } else if ($('orderErr') && /venue limit|Max (position|margin|leverage)/.test($('orderErr').textContent || '')) {
+      err('');
     }
     if ($('pasteTitle')) $('pasteTitle').textContent = 'Enter on ' + platformName();
     if ($('feePct') && !focused.has($('feePct'))) $('feePct').value = String(state.feePct);
@@ -2522,7 +2636,7 @@
     padFresh = true;
     state.showTpsl = !!(state.tp != null || state.sl != null);
     if (state.typ === 'limit' && !(state.limitPx > 0)) state.limitPx = plannedEntry();
-    clampMarginToLimit({ flash: false });
+    enforceVenueLimits({ flash: false });
     if (isDesktop()) {
       setRightTab('trade');
       $('orderSheet').hidden = false;
@@ -2564,7 +2678,7 @@
 
   function setLev(v) {
     state.lev = clampLev(v);
-    clampMarginToLimit({ flash: true });
+    enforceVenueLimits({ flash: true });
     saveCalc();
     renderOrder();
   }
@@ -2572,15 +2686,7 @@
   function commitMargin(n, { flash } = {}) {
     if (!isFinite(n) || n < 0) n = 0;
     state.margin = n;
-    const lim = sizeLimit();
-    const free = freeMargin();
-    if (lim.available && !lim.uncapped && n > lim.maxMargin + 1e-9) {
-      state.margin = lim.maxMargin;
-      if (flash) flashMarginMax('Max ' + fmtMaxMargin(lim.maxMargin) + ' at ' + state.lev + 'x');
-    } else if (n > free + 1e-9) {
-      state.margin = Math.max(0, Math.floor(free * 100) / 100);
-      if (flash) flashMarginMax('Max available ' + fmtUsd(state.margin));
-    }
+    enforceVenueLimits({ flash: !!flash });
     marginDraft = null;
     saveCalc();
   }

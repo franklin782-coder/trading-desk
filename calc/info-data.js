@@ -103,18 +103,54 @@
   }
 
   function yesPrice(market) {
+    var list = marketOutcomes(market);
+    if (!list.length) return null;
+    var i, hit = null;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].title.toLowerCase() === 'yes') { hit = list[i]; break; }
+    }
+    var p = hit ? hit.price : list[0].price;
+    return p;
+  }
+  function marketOutcomes(market) {
     var outcomes = parseJsonMaybe(market && market.outcomes) || [];
     var prices = parseJsonMaybe(market && market.outcomePrices) || [];
-    if (!Array.isArray(outcomes) || !Array.isArray(prices)) return null;
-    var i = 0;
-    for (var k = 0; k < outcomes.length; k++) {
-      if (String(outcomes[k]).toLowerCase() === 'yes') { i = k; break; }
+    var ids = parseJsonMaybe(market && market.clobTokenIds) || [];
+    if (!Array.isArray(outcomes)) outcomes = [];
+    if (!Array.isArray(prices)) prices = [];
+    if (!Array.isArray(ids)) ids = [];
+    var out = [], i, p;
+    for (i = 0; i < outcomes.length; i++) {
+      p = num(prices[i]);
+      if (!isFinite(p)) p = null;
+      else {
+        if (p > 1 && p <= 100) p = p / 100;
+        if (p < 0 || p > 1) p = null;
+      }
+      out.push({
+        title: String(outcomes[i] || ''),
+        price: p,
+        pct: p != null ? p * 100 : null,
+        clobTokenId: ids[i] != null ? String(ids[i]) : ''
+      });
     }
-    var p = num(prices[i]);
-    if (!isFinite(p)) return null;
-    if (p > 1 && p <= 100) p = p / 100;
-    if (p < 0 || p > 1) return null;
-    return p;
+    return out;
+  }
+  function isYesNo(list) {
+    if (!list || list.length !== 2) return false;
+    var names = list.map(function (o) { return (o.title || '').toLowerCase(); });
+    return names.indexOf('yes') >= 0 && names.indexOf('no') >= 0;
+  }
+  function evImage(ev, m) {
+    return (ev && (ev.image || ev.icon)) || (m && (m.image || m.icon)) || '';
+  }
+  function yesToken(list) {
+    if (!list || !list.length) return '';
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if ((list[i].title || '').toLowerCase() === 'yes' && list[i].clobTokenId) return list[i].clobTokenId;
+    }
+    return list[0].clobTokenId || '';
   }
 
   function eventToItems(ev) {
@@ -129,7 +165,10 @@
 
     if (markets.length <= 1 || (markets.length && yesPrice(markets[0]) != null && evTitle && evTitle === (markets[0].question || evTitle))) {
       var m0 = markets[0] || ev;
-      var yp = yesPrice(m0);
+      var outs = marketOutcomes(m0);
+      if (!outs.length && ev.outcomePrices) outs = marketOutcomes(ev);
+      var yn = isYesNo(outs);
+      var yp = yn ? yesPrice(m0) : (outs[0] && outs[0].price);
       if (yp == null && ev.outcomePrices) yp = yesPrice(ev);
       out.push({
         kind: 'prediction',
@@ -139,6 +178,10 @@
         question: (m0 && m0.question) || evTitle,
         slug: evSlug,
         yesPct: yp != null ? yp * 100 : null,
+        binaryYes: yn,
+        image: evImage(ev, m0),
+        clobTokenId: yesToken(outs) || (outs[0] && outs[0].clobTokenId) || '',
+        outcomes: outs,
         volume: evVol || num(m0 && (m0.volume24hr || m0.volume)),
         volumeTotal: num(ev.volume) || num(m0 && m0.volume),
         liquidity: num(ev.liquidity) || num(m0 && (m0.liquidityNum || m0.liquidity)),
@@ -151,20 +194,29 @@
       return out;
     }
 
-    /* Multi-outcome event: show the event with the leading outcome, plus a compact set of legs. */
+    /* Multi-market event: leading outcome plus a compact set of legs. */
     var legs = [];
     markets.forEach(function (m) {
       if (!m || m.closed || m.active === false) return;
+      var outs = marketOutcomes(m);
       var yp = yesPrice(m);
+      if (yp == null && outs[0]) yp = outs[0].price;
       if (yp == null) return;
+      var label = m.groupItemTitle || m.question || m.slug;
+      if (evTitle && label && String(label).indexOf(evTitle) === 0) {
+        label = String(label).slice(evTitle.length).replace(/^[:\s\-–—]+/, '') || label;
+      }
       legs.push({
         id: String(m.id || m.slug || m.question),
-        title: m.question || m.groupItemTitle || m.slug,
+        title: label,
         yesPct: yp * 100,
-        volume: num(m.volume24hr) || num(m.volume)
+        pct: yp * 100,
+        volume: num(m.volume24hr) || num(m.volume),
+        clobTokenId: yesToken(outs) || (outs[0] && outs[0].clobTokenId) || '',
+        image: m.image || m.icon || ''
       });
     });
-    legs.sort(function (a, b) { return (b.volume || 0) - (a.volume || 0); });
+    legs.sort(function (a, b) { return (b.volume || 0) - (a.volume || 0) || (b.yesPct || 0) - (a.yesPct || 0); });
     var top = legs[0];
     out.push({
       kind: 'prediction',
@@ -174,6 +226,12 @@
       question: evTitle,
       slug: evSlug,
       yesPct: top ? top.yesPct : null,
+      binaryYes: false,
+      image: evImage(ev, markets[0]),
+      clobTokenId: (top && top.clobTokenId) || '',
+      outcomes: legs.slice(0, 8).map(function (l) {
+        return { title: l.title, price: (l.yesPct || 0) / 100, pct: l.yesPct, clobTokenId: l.clobTokenId };
+      }),
       volume: evVol,
       volumeTotal: num(ev.volume),
       liquidity: num(ev.liquidity),
@@ -181,7 +239,7 @@
       tags: rel.tags.slice(),
       weight: rel.weight,
       endTs: ev.endDate ? Date.parse(ev.endDate) : 0,
-      legs: legs.slice(0, 6),
+      legs: legs.slice(0, 8),
       ts: now()
     });
     return out;
@@ -678,7 +736,7 @@
   ];
   var GOV_FEEDS = [
     { id: 'fed-mon', name: 'FOMC', url: 'https://www.federalreserve.gov/feeds/press_monetary.xml', kind: 'gov', agency: 'Federal Reserve', importance: 3 },
-    { id: 'fed', name: 'ФРС', url: 'https://www.federalreserve.gov/feeds/press_all.xml', kind: 'gov', agency: 'Federal Reserve', importance: 2 },
+    { id: 'fed', name: 'Fed', url: 'https://www.federalreserve.gov/feeds/press_all.xml', kind: 'gov', agency: 'Federal Reserve', importance: 2 },
     { id: 'bls', name: 'BLS', url: 'https://www.bls.gov/feed/bls_latest.rss', kind: 'gov', agency: 'BLS', importance: 3 },
     { id: 'treasury', name: 'Treasury', url: 'https://home.treasury.gov/rss.xml', kind: 'gov', agency: 'U.S. Treasury', importance: 2, direct: true },
     { id: 'sec', name: 'SEC', url: 'https://www.sec.gov/news/pressreleases.rss', kind: 'gov', agency: 'SEC', importance: 2 },
@@ -969,6 +1027,19 @@
     return loadPolymarket(polyQuery).then(function () { emit(); return last.polymarket; });
   }
 
+  var POLY_CLOB = 'https://clob.polymarket.com/prices-history';
+  async function fetchPolyHistory(token, interval) {
+    if (!token) return [];
+    var qs = new URLSearchParams({
+      market: String(token),
+      interval: interval || '1w',
+      fidelity: '60'
+    });
+    var data = await getJson(POLY_CLOB + '?' + qs.toString(), { name: 'poly-hist' });
+    var hist = (data && data.history) || [];
+    return Array.isArray(hist) ? hist : [];
+  }
+
   global.TDInfoData = {
     configure: configure,
     start: start,
@@ -978,6 +1049,7 @@
     refresh: function () { return tick({ poly: true, kalshi: true, cal: true, liq: true, hl: true, news: true, truth: true }); },
     setQuery: setQuery,
     fetchTweets: fetchTweets,
+    fetchPolyHistory: fetchPolyHistory,
     DISPLAY_TZ: DISPLAY_TZ
   };
 })(window);

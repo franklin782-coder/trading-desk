@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129a" />
+  <link rel="stylesheet" href="app.css?v=20261129b" />
 </head>
 <body>
   <div class="shell">
@@ -23,7 +23,7 @@
       </div>
       <nav class="desk-nav" aria-label="Site">
         <a href="./" class="on" id="deskNavTrade">Trade</a>
-        <button type="button" id="btnDeskInfo">Инфо</button>
+        <button type="button" id="btnDeskInfo">Info</button>
       </nav>
       <div class="desk-bal">
         <div>
@@ -176,6 +176,7 @@
         <input id="amtInput" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" aria-label="Margin" />
       </div>
       <div class="amt-sub" id="amtSub">Margin $0 · Position $0</div>
+      <div class="amt-max" id="amtMax"></div>
     </div>
 
     <label class="lev-block">
@@ -261,8 +262,8 @@
 
     <section id="screenInfo" class="screen">
       <header class="info-top">
-        <div class="sec-title">Инфо</div>
-        <button type="button" id="btnInfoClose">Назад</button>
+        <div class="sec-title">Info</div>
+        <button type="button" id="btnInfoClose">Back</button>
       </header>
       <div id="infoRoot" class="info-root"></div>
     </section>
@@ -272,7 +273,7 @@
       <button type="button" data-view="asset">Trade</button>
       <button type="button" data-view="calc">Calc</button>
       <button type="button" data-view="positions">Positions</button>
-      <button type="button" data-view="info">Инфо</button>
+      <button type="button" data-view="info">Info</button>
     </nav>
   </div>
 
@@ -310,8 +311,8 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="info-data.js?v=20261129a"></script>
-  <script src="info.js?v=20261129a"></script>
-  <script src="app.js?v=20261129a"></script>
+  <script src="info-data.js?v=20261129b"></script>
+  <script src="info.js?v=20261129b"></script>
+  <script src="app.js?v=20261129b"></script>
 </body>
 </html>

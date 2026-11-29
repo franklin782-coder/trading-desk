@@ -1,4 +1,4 @@
-/* Info tab UI: prediction markets, calendar, liquidations, news + US gov + Truth Social. */
+/* Info tab UI: terminal layout, English copy, Polymarket-style cards. */
 (function (global) {
   'use strict';
 
@@ -11,11 +11,16 @@
   var searchTimer = 0;
   var polyFilter = '';
   var feedFilter = 'all';
+  var mobileTab = 'feed';
   var soundOn = false;
   var primed = false;
   var seen = {};
   var audioCtx = null;
   var lastSnap = null;
+  var histCache = {};
+  var histInflight = {};
+  var sparkIo = null;
+  var expanded = {};
 
   try { soundOn = localStorage.getItem(SOUND_KEY) === '1'; } catch (e) { /* */ }
   try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch (e) { seen = {}; }
@@ -34,48 +39,54 @@
   }
   function fmtPct(x, d) {
     if (!isFinite(x)) return '—';
-    return (x >= 0 ? '' : '') + Number(x).toFixed(d == null ? 1 : d) + '%';
+    return Number(x).toFixed(d == null ? 1 : d) + '%';
   }
   function fmtWhen(ts) {
     if (!(ts > 0)) return '';
-    var d = new Date(ts);
-    return new Intl.DateTimeFormat('ru-RU', {
+    return new Intl.DateTimeFormat('en-GB', {
       timeZone: TZ, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
-    }).format(d);
+    }).format(new Date(ts));
   }
   function fmtClock(ts) {
     if (!(ts > 0)) return '';
-    return new Intl.DateTimeFormat('ru-RU', {
+    return new Intl.DateTimeFormat('en-GB', {
       timeZone: TZ, hour: '2-digit', minute: '2-digit', second: '2-digit'
     }).format(new Date(ts));
   }
   function countdown(ts) {
     if (!(ts > 0)) return '';
     var s = Math.round((ts - Date.now()) / 1000);
-    if (s <= 0) return 'сейчас';
+    if (s <= 0) return 'now';
     var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-    if (d > 0) return 'через ' + d + 'д ' + h + 'ч';
-    if (h > 0) return 'через ' + h + 'ч ' + m + 'м';
-    if (m > 0) return 'через ' + m + 'м';
-    return 'через ' + s + 'с';
+    if (d > 0) return 'in ' + d + 'd ' + h + 'h';
+    if (h > 0) return 'in ' + h + 'h ' + m + 'm';
+    if (m > 0) return 'in ' + m + 'm';
+    return 'in ' + s + 's';
   }
   function fundApr(rate) {
     if (!isFinite(rate)) return null;
     return rate * 24 * 365 * 100;
   }
   function statusChip(snap) {
-    if (!snap) return '<span class="info-chip off">нет данных</span>';
-    if (snap.soon) return '<span class="info-chip soon">скоро</span>';
-    if (snap.disabled) return '<span class="info-chip off">выкл</span>';
-    if (snap.ok && snap.cached) return '<span class="info-chip cached">кэш</span>';
+    if (!snap) return '<span class="info-chip off">no data</span>';
+    if (snap.soon) return '<span class="info-chip soon">Soon</span>';
+    if (snap.disabled) return '<span class="info-chip off">off</span>';
+    if (snap.ok && snap.cached) return '<span class="info-chip cached">cached</span>';
     if (snap.ok) return '<span class="info-chip live">live</span>';
-    return '<span class="info-chip off">недоступно</span>';
+    if (!snap.error) return '<span class="info-chip cached">loading</span>';
+    return '<span class="info-chip off">unavailable</span>';
+  }
+  function forceLabel(force) {
+    var st = (force && force.state) || '';
+    if (st === 'live') return '<span class="info-chip live">live</span>';
+    if (st === 'unavailable' || st === 'blocked') return '<span class="info-chip off">unavailable</span>';
+    if (st === 'connecting' || st === 'retry') return '<span class="info-chip cached">' + esc(st) + '</span>';
+    return '<span class="info-chip off">' + esc(st || 'idle') + '</span>';
   }
   function saveSeen() {
     try {
       var keys = Object.keys(seen);
       if (keys.length > 800) {
-        keys.sort();
         var cut = {};
         keys.slice(-400).forEach(function (k) { cut[k] = seen[k]; });
         seen = cut;
@@ -101,57 +112,165 @@
       o.stop(audioCtx.currentTime + 0.23);
     } catch (e) { /* */ }
   }
+  var feedBaseline = false;
   function markNew(items, opts) {
-    var now = Date.now();
+    var nowt = Date.now();
+    var list = items || [];
+    /* First non-empty snapshot is the baseline — never flash NEW on initial load. */
+    if (!feedBaseline) {
+      list.forEach(function (it) {
+        if (it && it.id) { seen[it.id] = nowt; it.isNew = false; }
+      });
+      if (list.length) { feedBaseline = true; saveSeen(); }
+      return;
+    }
     var alerted = 0;
-    (items || []).forEach(function (it) {
+    list.forEach(function (it) {
       if (!it || !it.id) return;
       if (!seen[it.id]) {
-        it.isNew = primed && ((it.ts || 0) > now - 6 * 3600e3 || !it.ts);
+        it.isNew = ((it.ts || 0) > nowt - 6 * 3600e3 || !it.ts);
         if (it.isNew && opts && opts.alert && (it.alert || it.kind === 'truth' || (it.importance || 0) >= 3)) alerted += 1;
-        seen[it.id] = now;
+        seen[it.id] = nowt;
       } else it.isNew = false;
     });
-    if (!primed) {
-      (items || []).forEach(function (it) { if (it && it.id) { seen[it.id] = now; it.isNew = false; } });
-    }
     if (alerted) beep();
     saveSeen();
   }
 
   function renderFeedItem(it) {
     var cls = 'info-feed-item' + (it.kind === 'gov' ? ' gov' : '') + (it.kind === 'truth' ? ' truth' : '') + (it.isNew ? ' is-new' : '') + ((it.importance || 0) >= 3 ? ' hi' : '');
-    var tags = (it.tags || []).map(function (t) { return '<em class="info-tag">' + esc(t) + '</em>'; }).join('');
+    var tags = (it.tags || []).slice(0, 4).map(function (t) { return '<em class="info-tag">' + esc(t) + '</em>'; }).join('');
     var href = it.url ? (' href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer"') : '';
     return '<a class="' + cls + '"' + href + '>' +
       '<div class="info-feed-meta">' +
         (it.isNew ? '<span class="info-new">NEW</span>' : '') +
         '<span class="info-src">' + esc(it.sourceName || it.agency || it.source) + '</span>' +
         '<span class="info-time">' + esc(fmtWhen(it.ts)) + '</span>' +
+        tags +
       '</div>' +
       '<div class="info-feed-title">' + esc(it.title) + '</div>' +
-      (it.summary && it.kind !== 'truth' ? ('<div class="info-feed-sum">' + esc(it.summary) + '</div>') : '') +
-      (tags ? ('<div class="info-tags">' + tags + '</div>') : '') +
     '</a>';
+  }
+
+  function initials(title) {
+    var w = String(title || '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/);
+    var a = (w[0] && w[0][0]) || '?';
+    var b = (w[1] && w[1][0]) || '';
+    return (a + b).toUpperCase();
+  }
+  function polyIcon(it) {
+    if (it.image) {
+      return '<img class="poly-ico" src="' + esc(it.image) + '" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\'">' +
+        '<span class="poly-fb" style="display:none">' + esc(initials(it.title)) + '</span>';
+    }
+    return '<span class="poly-fb">' + esc(initials(it.title)) + '</span>';
+  }
+  function sparkSvg(hist, w, h) {
+    if (!hist || hist.length < 2) return '<span class="poly-spark-empty">—</span>';
+    var min = Infinity, max = -Infinity, i, p, x, y, d, up, col;
+    for (i = 0; i < hist.length; i++) {
+      p = Number(hist[i].p);
+      if (!isFinite(p)) continue;
+      if (p < min) min = p;
+      if (p > max) max = p;
+    }
+    if (!(max >= min) || !isFinite(min)) return '<span class="poly-spark-empty">—</span>';
+    var span = (max - min) || 0.01;
+    var first = Number(hist[0].p), last = Number(hist[hist.length - 1].p);
+    up = last >= first;
+    col = up ? '#86e8a8' : '#F23645';
+    d = '';
+    var n = hist.length;
+    for (i = 0; i < n; i++) {
+      p = Number(hist[i].p);
+      if (!isFinite(p)) p = min;
+      x = (i / (n - 1)) * (w - 2) + 1;
+      y = (h - 2) - ((p - min) / span) * (h - 4) - 1;
+      d += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
+    }
+    return '<svg class="poly-spark-svg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" preserveAspectRatio="none" aria-hidden="true"><path d="' + d + '" fill="none" stroke="' + col + '" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></svg>';
   }
 
   function polyCard(it) {
     var yp = it.yesPct;
-    var bar = (yp != null) ? Math.max(0, Math.min(100, yp)) : 0;
-    var legs = '';
-    if (it.legs && it.legs.length > 1) {
-      legs = '<div class="poly-legs">' + it.legs.slice(0, 5).map(function (l) {
-        return '<div><span>' + esc(l.title) + '</span><b>' + (l.yesPct != null ? fmtPct(l.yesPct, 1) : '—') + '</b></div>';
-      }).join('') + '</div>';
+    var yn = !!it.binaryYes;
+    var open = !!expanded[it.id];
+    var token = it.clobTokenId || '';
+    var outs = it.outcomes || it.legs || [];
+    var showRows = !yn && outs.length > 1;
+    var rows = '';
+    if (showRows) {
+      var vis = open ? outs : outs.slice(0, 3);
+      rows = '<div class="poly-rows">' + vis.map(function (o) {
+        var pct = o.pct != null ? o.pct : o.yesPct;
+        var w = Math.max(0, Math.min(100, pct || 0));
+        return '<div class="poly-row"><span class="poly-row-t">' + esc(o.title || o.question || '') + '</span>' +
+          '<span class="poly-row-p">' + (pct != null ? fmtPct(pct, 1) : '—') + '</span>' +
+          '<i class="poly-row-bar" style="width:' + w + '%"></i></div>';
+      }).join('') +
+        ((!open && outs.length > 3) ? ('<button type="button" class="poly-more" data-expand="' + esc(it.id) + '">+' + (outs.length - 3) + ' more</button>') : '') +
+      '</div>';
     }
-    var tags = (it.tags || []).map(function (t) { return '<em class="info-tag">' + esc(t) + '</em>'; }).join('');
-    return '<a class="poly-card" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">' +
-      '<div class="poly-top"><div class="poly-title">' + esc(it.title) + '</div>' +
-      '<div class="poly-yes">' + (yp != null ? fmtPct(yp, 1) : '—') + '</div></div>' +
-      '<div class="poly-bar"><i style="width:' + bar + '%"></i></div>' +
-      '<div class="poly-meta"><span>Vol ' + fmtUsd(it.volume) + '</span>' + (tags || '') + '</div>' +
-      legs +
-    '</a>';
+    var sparkW = open ? 160 : 88;
+    var sparkH = open ? 48 : 28;
+    var spark = token
+      ? '<div class="poly-spark' + (open ? ' lg' : '') + '" data-token="' + esc(token) + '" data-w="' + sparkW + '" data-h="' + sparkH + '">' +
+          (histCache[token] ? sparkSvg(histCache[token], sparkW, sparkH) : '<span class="poly-spark-empty"> </span>') +
+        '</div>'
+      : '';
+    var yesBlock = yn
+      ? '<div class="poly-yes-wrap"><div class="poly-yes">' + (yp != null ? Math.round(yp) + '%' : '—') + '</div><div class="poly-yes-lab">Yes</div></div>'
+      : (yp != null && !showRows ? '<div class="poly-yes-wrap"><div class="poly-yes">' + Math.round(yp) + '%</div></div>' : '');
+    return '<article class="poly-card' + (open ? ' open' : '') + '" data-poly="' + esc(it.id) + '">' +
+      '<div class="poly-main">' +
+        '<a class="poly-ico-link" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">' + polyIcon(it) + '</a>' +
+        '<div class="poly-mid">' +
+          '<a class="poly-title" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">' + esc(it.title) + '</a>' +
+          '<div class="poly-meta"><span>Vol ' + fmtUsd(it.volume) + '</span>' +
+            (it.tags && it.tags.length ? ('<em class="info-tag">' + esc(it.tags[0]) + '</em>') : '') +
+            (token || showRows ? '<button type="button" class="poly-exp" data-expand="' + esc(it.id) + '">' + (open ? 'Less' : 'Chart') + '</button>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="poly-right">' + yesBlock + spark + '</div>' +
+      '</div>' +
+      rows +
+    '</article>';
+  }
+
+  function loadSpark(el) {
+    var token = el.getAttribute('data-token');
+    if (!token || !global.TDInfoData || !global.TDInfoData.fetchPolyHistory) return;
+    var w = Number(el.getAttribute('data-w')) || 88;
+    var h = Number(el.getAttribute('data-h')) || 28;
+    function paint(hist) { el.innerHTML = sparkSvg(hist, w, h); el.setAttribute('data-loaded', '1'); }
+    if (histCache[token]) { paint(histCache[token]); return; }
+    if (histInflight[token]) { histInflight[token].then(paint).catch(function () { el.innerHTML = '<span class="poly-spark-empty">—</span>'; }); return; }
+    histInflight[token] = global.TDInfoData.fetchPolyHistory(token, '1w').then(function (hist) {
+      histCache[token] = hist || [];
+      delete histInflight[token];
+      return histCache[token];
+    });
+    histInflight[token].then(paint).catch(function () {
+      delete histInflight[token];
+      el.innerHTML = '<span class="poly-spark-empty">—</span>';
+    });
+  }
+  function bindSparks(root) {
+    if (sparkIo) { try { sparkIo.disconnect(); } catch (e) { /* */ } sparkIo = null; }
+    var nodes = root.querySelectorAll('.poly-spark[data-token]');
+    if (!nodes.length) return;
+    var box = root.querySelector('#panelPoly .info-pbody') || root;
+    sparkIo = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        sparkIo.unobserve(en.target);
+        loadSpark(en.target);
+      });
+    }, { root: box, threshold: 0.15, rootMargin: '40px' });
+    nodes.forEach(function (n) {
+      if (n.getAttribute('data-loaded') && histCache[n.getAttribute('data-token')]) return;
+      sparkIo.observe(n);
+    });
   }
 
   function calRow(it) {
@@ -159,9 +278,8 @@
     return '<div class="cal-row' + hi + '">' +
       '<div class="cal-when"><b>' + esc(fmtWhen(it.ts)) + '</b><span data-cd="' + it.ts + '">' + esc(countdown(it.ts)) + '</span></div>' +
       '<div class="cal-body"><div class="cal-title">' + esc(it.title) +
-        (it.approx ? ' <em class="info-tag">примерно</em>' : '') +
+        (it.approx ? ' <em class="info-tag">approx.</em>' : '') +
         ' <em class="info-tag">' + esc((it.type || 'macro').toUpperCase()) + '</em></div>' +
-        (it.desc ? '<div class="cal-desc">' + esc(it.desc) + '</div>' : '') +
       '</div></div>';
   }
 
@@ -186,17 +304,22 @@
     var items = [];
     if (feedFilter === 'all' || feedFilter === 'news') (snap.news && snap.news.items || []).forEach(function (x) { items.push(x); });
     if (feedFilter === 'all' || feedFilter === 'gov') (snap.gov && snap.gov.items || []).forEach(function (x) { items.push(x); });
-    if (feedFilter === 'all' || feedFilter === 'truth') (snap.truth && snap.truth.items || []).forEach(function (x) { items.push(x); });
     items.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
     return items.slice(0, 60);
+  }
+
+  function panelHead(title, chip, extra) {
+    return '<header class="info-ph"><h2>' + title + '</h2>' + (chip || '') + (extra || '') + '</header>';
   }
 
   function render(snap) {
     lastSnap = snap;
     var root = $('infoRoot');
     if (!root || !snap) return;
-    markNew([].concat(snap.gov.items || [], snap.truth.items || [], snap.news.items || []), { alert: true });
-    if (!primed && (snap.news.ok || snap.gov.ok || snap.truth.ok || snap.news.items.length || snap.gov.items.length)) primed = true;
+    var hasFeed = !!(snap.news.ok || snap.gov.ok || snap.truth.ok || (snap.news.items && snap.news.items.length) || (snap.gov.items && snap.gov.items.length));
+    var firstFeed = !primed && hasFeed;
+    if (hasFeed) primed = true;
+    markNew([].concat(snap.gov.items || [], snap.truth.items || [], snap.news.items || []), { alert: !firstFeed, allowNew: !firstFeed });
 
     var q = (snap.query || polyFilter || '').trim().toLowerCase();
     var polyItems = (snap.polymarket.items || []).filter(function (it) {
@@ -204,107 +327,106 @@
       var hay = ((it.title || '') + ' ' + (it.question || '') + ' ' + (it.tags || []).join(' ')).toLowerCase();
       return hay.indexOf(q) !== -1;
     });
-
     var calItems = (snap.calendar.items || []).filter(function (e) { return e.ts > Date.now() - 30 * 60e3; }).slice(0, 16);
-    var coins = (snap.liquidations.items || []).slice(0, 10);
+    var coins = (snap.liquidations.items || []).slice(0, 8);
     var mkt = snap.liquidations.market || {};
     var force = snap.forceOrder || {};
-    var tape = (snap.tape || []).slice(0, 12);
+    var tape = (snap.tape || []).slice(0, 10);
     var hl = snap.hl.items || [];
     var feed = combinedFeed(snap);
+    var truthItems = (snap.truth && snap.truth.items) || [];
 
-    var srcBits = (snap.feedStatus || []).map(function (s) {
-      return '<span class="info-srcbit' + (s.ok ? (s.cached ? ' cached' : '') : ' off') + '">' + esc(s.name) + '</span>';
-    }).join('');
+    var srcDown = (snap.feedStatus || []).filter(function (s) { return !s.ok; }).map(function (s) { return s.name; });
 
     root.innerHTML =
-      '<div class="info-grid">' +
+      '<div class="info-mob-tabs" id="infoMobTabs">' +
+        '<button type="button" data-mtab="feed"' + (mobileTab === 'feed' ? ' class="on"' : '') + '>Feed</button>' +
+        '<button type="button" data-mtab="poly"' + (mobileTab === 'poly' ? ' class="on"' : '') + '>Markets</button>' +
+        '<button type="button" data-mtab="cal"' + (mobileTab === 'cal' ? ' class="on"' : '') + '>Calendar</button>' +
+        '<button type="button" data-mtab="flow"' + (mobileTab === 'flow' ? ' class="on"' : '') + '>Flows</button>' +
+      '</div>' +
+      '<div class="info-desk" data-mtab="' + mobileTab + '">' +
 
-      '<section class="info-sec info-sec-agents">' +
-        '<header><h2>Колы агентов</h2><span class="info-chip soon">скоро</span></header>' +
-        '<p class="info-placeholder">Позже агенты будут разбирать эту ленту, Polymarket, календарь, ликвидации и твиты и публиковать торговые колы здесь.</p>' +
-      '</section>' +
-
-      '<section class="info-sec info-sec-feed">' +
-        '<header><h2>Лента</h2>' +
-          statusChip((snap.news.ok || snap.gov.ok || snap.truth.ok) ? { ok: true, cached: !!(snap.news.cached || snap.gov.cached || snap.truth.cached) } : { ok: false }) +
-          '<button type="button" class="info-bell' + (soundOn ? ' on' : '') + '" id="btnInfoSound" title="Звук новых госалертов и постов Трампа">' + (soundOn ? 'звук вкл' : 'звук выкл') + '</button>' +
-        '</header>' +
-        '<p class="info-note">ФРС: председатель Кевин Уорш (с 22 мая 2026). Reuters в браузере может быть недоступен — тогда остаются CNBC, BBC, CoinDesk и The Block.</p>' +
-        '<div class="info-filters" id="infoFeedFilters">' +
-          '<button type="button" data-ff="all"' + (feedFilter === 'all' ? ' class="on"' : '') + '>Все</button>' +
-          '<button type="button" data-ff="news"' + (feedFilter === 'news' ? ' class="on"' : '') + '>Новости</button>' +
-          '<button type="button" data-ff="gov"' + (feedFilter === 'gov' ? ' class="on"' : '') + '>США</button>' +
-          '<button type="button" data-ff="truth"' + (feedFilter === 'truth' ? ' class="on"' : '') + '>Трамп</button>' +
+      '<section class="info-panel" id="panelFeed" data-panel="feed">' +
+        panelHead('News &amp; US alerts',
+          statusChip((snap.news.ok || snap.gov.ok) ? { ok: true, cached: !!(snap.news.cached || snap.gov.cached) } : snap.news),
+          '<button type="button" class="info-bell' + (soundOn ? ' on' : '') + '" id="btnInfoSound" title="Sound for new US government alerts and Trump posts">' + (soundOn ? 'Sound on' : 'Sound off') + '</button>') +
+        '<div class="info-ptools">' +
+          '<div class="info-filters" id="infoFeedFilters">' +
+            '<button type="button" data-ff="all"' + (feedFilter === 'all' ? ' class="on"' : '') + '>All</button>' +
+            '<button type="button" data-ff="news"' + (feedFilter === 'news' ? ' class="on"' : '') + '>News</button>' +
+            '<button type="button" data-ff="gov"' + (feedFilter === 'gov' ? ' class="on"' : '') + '>US Gov</button>' +
+          '</div>' +
+          '<div class="info-note slim">Fed chair: Kevin Warsh (since 22 May 2026)' +
+            (srcDown.length ? (' · down: ' + esc(srcDown.join(', '))) : '') +
+          '</div>' +
         '</div>' +
-        (srcBits ? ('<div class="info-srcbits">' + srcBits + '</div>') : '') +
-        (!snap.truth.ok && !snap.truth.cached ? '<p class="info-note dim">Посты Трампа с Truth Social сейчас не загрузились. Официального API нет; берём бесплатный RSS-архив. Если снова не заработает, понадобится тот же бесплатный Cloudflare Worker, что и для Kalshi.</p>' : '') +
-        '<div class="info-feed">' + (feed.length ? feed.map(renderFeedItem).join('') : '<div class="info-empty">Лента пуста или источник недоступен</div>') + '</div>' +
+        '<div class="info-pbody info-feed">' + (feed.length ? feed.map(renderFeedItem).join('') : '<div class="info-empty">No headlines</div>') + '</div>' +
       '</section>' +
 
-      '<section class="info-sec info-sec-poly">' +
-        '<header><h2>Polymarket</h2>' + statusChip(snap.polymarket) + '</header>' +
-        '<div class="info-search"><input id="infoPolyQ" type="search" placeholder="Поиск: Fed, BTC, CPI…" value="' + esc(snap.query || polyFilter) + '" autocomplete="off"/></div>' +
-        '<div class="poly-list">' + (polyItems.length ? polyItems.slice(0, 24).map(polyCard).join('') : '<div class="info-empty">Нет рынков' + (snap.polymarket.error && !snap.polymarket.ok ? ' · ' + esc(snap.polymarket.error) : '') + '</div>') + '</div>' +
+      '<div class="info-col-side">' +
+
+      '<section class="info-panel" id="panelPoly" data-panel="poly">' +
+        panelHead('Polymarket', statusChip(snap.polymarket)) +
+        '<div class="info-ptools"><div class="info-search"><input id="infoPolyQ" type="search" placeholder="Search Fed, BTC, CPI…" value="' + esc(snap.query || polyFilter) + '" autocomplete="off"/></div></div>' +
+        '<div class="info-pbody poly-list">' + (polyItems.length ? polyItems.slice(0, 20).map(polyCard).join('') : '<div class="info-empty">No markets' + (snap.polymarket.error && !snap.polymarket.ok ? ' · ' + esc(snap.polymarket.error) : '') + '</div>') + '</div>' +
       '</section>' +
 
-      '<section class="info-sec info-sec-kalshi">' +
-        '<header><h2>Kalshi</h2><span class="info-chip soon">скоро</span></header>' +
-        '<p class="info-placeholder">Публичный API Kalshi блокирует запросы из браузера (CORS). Нужен бесплатный Cloudflare Worker: wrangler уже установлен, остаётся войти в бесплатный аккаунт Cloudflare (<code>wrangler login</code>) и задеплоить <code>workers/kalshi-proxy</code>.</p>' +
+      '<section class="info-panel info-panel-cal" id="panelCal" data-panel="cal">' +
+        panelHead('Calendar', statusChip(snap.calendar), '<span class="info-tz">UTC+5</span>') +
+        '<div class="info-pbody cal-list">' + (calItems.length ? calItems.map(calRow).join('') : '<div class="info-empty">No upcoming events</div>') + '</div>' +
       '</section>' +
 
-      '<section class="info-sec info-sec-cal">' +
-        '<header><h2>Календарь</h2>' + statusChip(snap.calendar) + '<span class="info-tz">UTC+5</span></header>' +
-        '<div class="cal-list">' + (calItems.length ? calItems.map(calRow).join('') : '<div class="info-empty">Нет ближайших событий</div>') + '</div>' +
-      '</section>' +
-
-      '<section class="info-sec info-sec-liq">' +
-        '<header><h2>Ликвидации</h2>' + statusChip(snap.liquidations) + '</header>' +
-        '<div class="liq-mkt">' +
-          '<div class="liq-tot">Всего ' + fmtUsd(mkt.totalUsd) + '</div>' +
-          liqBar(mkt.longUsd, mkt.shortUsd) +
-        '</div>' +
-        '<div class="liq-coins">' + coins.map(function (c) {
-          return '<div class="liq-coin"><div class="liq-sym">' + esc(c.coin) + ' <b>' + fmtUsd(c.liq) + '</b></div>' + liqBar(c.longUsd, c.shortUsd) + '</div>';
-        }).join('') + '</div>' +
-        '<div class="liq-tape-h">Лента forceOrder ' +
-          (force.state === 'live' ? '<span class="info-chip live">live</span>' :
-            force.state === 'unavailable' ? '<span class="info-chip off">недоступно</span>' :
-            '<span class="info-chip off">' + esc(force.state || 'нет') + '</span>') +
-        '</div>' +
-        '<div class="liq-tape">' + (tape.length ? tape.map(function (p) {
-          return '<div class="tape-row ' + (p.side === 'long' ? 'dn' : 'up') + '"><b>' + esc(p.coin || p.symbol || '') + '</b> ' +
-            esc(p.side === 'long' ? 'long liq' : 'short liq') + ' ' + fmtUsd(p.usd) +
-            '<span>' + esc(fmtClock(p.ts)) + '</span></div>';
-        }).join('') : '<div class="info-empty">Нет live-ленты' + (force.error ? ' · ' + esc(force.error) : '') + '</div>') + '</div>' +
-      '</section>' +
-
-      '<section class="info-sec info-sec-hl">' +
-        '<header><h2>Funding / OI · Hyperliquid</h2>' + statusChip(snap.hl) + '</header>' +
-        '<div class="hl-table">' +
-          '<div class="hl-th"><span>Монета</span><span>Цена</span><span>Funding</span><span>APR</span><span>OI</span></div>' +
-          hl.map(function (r) {
-            var apr = fundApr(r.funding);
-            var fundCls = (r.funding || 0) >= 0 ? 'up' : 'dn';
-            return '<div class="hl-tr"><span>' + esc(r.label || r.coin) + '</span>' +
-              '<span>' + (r.mark ? fmtUsd(r.mark) : '—') + '</span>' +
-              '<span class="' + fundCls + '">' + (isFinite(r.funding) ? (r.funding * 100).toFixed(4) + '%' : '—') + '</span>' +
-              '<span class="' + fundCls + '">' + (apr != null ? apr.toFixed(1) + '%' : '—') + '</span>' +
-              '<span>' + (r.oi ? fmtUsd(r.oi * (r.mark || 0)) : '—') + '</span></div>';
-          }).join('') +
+      '<section class="info-panel" id="panelFlow" data-panel="flow">' +
+        panelHead('Liquidations', statusChip(snap.liquidations)) +
+        '<div class="info-pbody">' +
+          '<div class="liq-mkt"><div class="liq-tot">Total ' + fmtUsd(mkt.totalUsd) + '</div>' + liqBar(mkt.longUsd, mkt.shortUsd) + '</div>' +
+          '<div class="liq-coins">' + coins.map(function (c) {
+            return '<div class="liq-coin"><div class="liq-sym">' + esc(c.coin) + ' <b>' + fmtUsd(c.liq) + '</b></div>' + liqBar(c.longUsd, c.shortUsd) + '</div>';
+          }).join('') + '</div>' +
+          '<div class="liq-tape-h">Force-order tape ' + forceLabel(force) + '</div>' +
+          '<div class="liq-tape">' + (tape.length ? tape.map(function (p) {
+            return '<div class="tape-row ' + (p.side === 'long' ? 'dn' : 'up') + '"><b>' + esc(p.coin || p.symbol || '') + '</b> ' +
+              esc(p.side === 'long' ? 'long liq' : 'short liq') + ' ' + fmtUsd(p.usd) +
+              '<span>' + esc(fmtClock(p.ts)) + '</span></div>';
+          }).join('') : '<div class="info-empty">No live tape' + (force.error ? ' · ' + esc(force.error) : '') + '</div>') + '</div>' +
+          '<div class="hl-head">Funding / OI · Hyperliquid ' + statusChip(snap.hl) + '</div>' +
+          '<div class="hl-table">' +
+            '<div class="hl-th"><span>Coin</span><span>Price</span><span>Funding</span><span>APR</span><span>OI</span></div>' +
+            hl.map(function (r) {
+              var apr = fundApr(r.funding);
+              var fundCls = (r.funding || 0) >= 0 ? 'up' : 'dn';
+              return '<div class="hl-tr"><span>' + esc(r.label || r.coin) + '</span>' +
+                '<span>' + (r.mark ? fmtUsd(r.mark) : '—') + '</span>' +
+                '<span class="' + fundCls + '">' + (isFinite(r.funding) ? (r.funding * 100).toFixed(4) + '%' : '—') + '</span>' +
+                '<span class="' + fundCls + '">' + (apr != null ? apr.toFixed(1) + '%' : '—') + '</span>' +
+                '<span>' + (r.oi ? fmtUsd(r.oi * (r.mark || 0)) : '—') + '</span></div>';
+            }).join('') +
+          '</div>' +
         '</div>' +
       '</section>' +
 
-      '</div>';
+      '<section class="info-panel" id="panelTruth" data-panel="flow">' +
+        panelHead('Trump · Truth Social', statusChip(snap.truth)) +
+        '<div class="info-pbody info-feed">' +
+          (truthItems.length ? truthItems.slice(0, 20).map(renderFeedItem).join('') :
+            '<div class="info-empty">No posts' + (!snap.truth.ok && snap.truth.error ? ' · archive feed unavailable' : '') + '</div>') +
+        '</div>' +
+      '</section>' +
+
+      '<div class="info-soon-row" data-panel="poly">' +
+        '<div class="info-soon"><span>Agent calls</span><span class="info-chip soon">Soon</span><em>Agents will read this desk and post trade calls here.</em></div>' +
+        '<div class="info-soon"><span>Kalshi</span><span class="info-chip soon">Soon</span><em>Public API is CORS-blocked. A free Cloudflare Worker will unlock it.</em></div>' +
+      '</div>' +
+
+      '</div></div>';
 
     bindAfterRender();
   }
 
   function bindAfterRender() {
+    var root = $('infoRoot');
     var input = $('infoPolyQ');
-    if (input && !input._bound) {
-      /* rebound each render — attach fresh */
-    }
     if (input) {
       input.addEventListener('input', function () {
         polyFilter = input.value || '';
@@ -327,6 +449,13 @@
         if (lastSnap) render(lastSnap);
       });
     });
+    var tabs = $('infoMobTabs');
+    if (tabs) tabs.querySelectorAll('[data-mtab]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        mobileTab = b.getAttribute('data-mtab') || 'feed';
+        if (lastSnap) render(lastSnap);
+      });
+    });
     var bell = $('btnInfoSound');
     if (bell) bell.addEventListener('click', function () {
       soundOn = !soundOn;
@@ -334,6 +463,19 @@
       if (soundOn) beep();
       if (lastSnap) render(lastSnap);
     });
+    if (root) {
+      root.querySelectorAll('[data-expand]').forEach(function (b) {
+        b.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          var id = b.getAttribute('data-expand');
+          if (!id) return;
+          expanded[id] = !expanded[id];
+          if (lastSnap) render(lastSnap);
+        });
+      });
+      bindSparks(root);
+    }
   }
 
   function show() {
@@ -354,18 +496,10 @@
     if (scr) scr.classList.remove('on');
     if (global.TDInfoData) global.TDInfoData.stop();
     if (clockTimer) { clearInterval(clockTimer); clockTimer = 0; }
+    if (sparkIo) { try { sparkIo.disconnect(); } catch (e) { /* */ } sparkIo = null; }
   }
   function init(opts) {
     if (global.TDInfoData) global.TDInfoData.configure(opts || {});
-    var close = $('btnInfoClose');
-    if (close && !close._bound) {
-      close._bound = true;
-      close.addEventListener('click', function () {
-        if (typeof global.setView === 'function') return;
-        hide();
-        document.body.classList.remove('view-info');
-      });
-    }
   }
 
   global.TDInfo = { init: init, show: show, hide: hide };
