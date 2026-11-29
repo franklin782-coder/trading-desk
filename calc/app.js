@@ -1717,6 +1717,7 @@
     renderAll();
     if (typeof onMcCoinChange === 'function') onMcCoinChange(id);
     if (window.TDHolders) TDHolders.setCoin(id);
+    if (window.TDFootprint) TDFootprint.setSession(state.platform, id);
     refreshPrice({ fillEntry: true, quiet: true });
     if (coin.aster && coin.aster.symbol && state.platform === 'aster') refreshAsterOi(coin.aster.symbol, coin.id).catch(function () {});
     if (isBinance() && coin.binance && coin.binance.symbol) refreshBinanceStats(coin.binance.symbol, coin.id).catch(function () {});
@@ -2390,6 +2391,7 @@
     const host = (typeof chartHost === 'function' ? chartHost() : $('chart'));
     if (!host) return;
     const c = currentCoin();
+    if (window.TDFootprint && !(opts && opts.background)) TDFootprint.setSession(state.platform, c && c.id);
     const paneRef = (typeof loadPaneRef === 'function') ? loadPaneRef() : null;
     const background = !!(opts && opts.background);
     stashCurrentBars();
@@ -4516,6 +4518,7 @@
   function pushTape(px, sz, side, t) {
     tape.unshift({ px: px, sz: sz, side: side, t: t || Date.now() });
     if (tape.length > 80) tape.length = 80;
+    if (window.TDFootprint) TDFootprint.ingest(px, sz, side, t || Date.now());
     scheduleOb();
   }
   function resetOrderBook() {
@@ -4837,6 +4840,7 @@
     svg += '</svg>';
     if (measure && measure.a && measure.b) extra += measureLabelHtml(measure, w, h);
     host.innerHTML = svg + extra;
+    if (window.TDFootprint) TDFootprint.paint();
   }
 
   function tickSizeOf(px) {
@@ -5565,10 +5569,12 @@
       if (which === 'overlay' && p.overlay) return p.overlay;
       if (which === 'draw' && p.draw) return p.draw;
       if (which === 'sess' && p.sess) return p.sess;
+      if (which === 'vp' && p.vp) return p.vp;
     }
     if (which === 'overlay') return $('chartOverlay');
     if (which === 'draw') return $('chartDraw');
     if (which === 'sess') return $('sessMarks');
+    if (which === 'vp') return $('vpLayer');
     return $(which);
   }
   function paintOtherPaneDecor() {
@@ -5826,7 +5832,8 @@
         '<div class="chart pane-chart"></div>' +
         '<div class="sess-marks" aria-hidden="true"></div>' +
         '<div class="chart-overlay"></div>' +
-        '<div class="chart-draw"></div>';
+        '<div class="chart-draw"></div>' +
+        '<div class="vp-layer"></div>';
       grid.appendChild(el);
     }
     el.style.gridColumn = cell.col + ' / span ' + cell.colSpan;
@@ -5836,7 +5843,8 @@
     const overlay = i === 0 ? $('chartOverlay') : el.querySelector('.chart-overlay');
     const draw = i === 0 ? $('chartDraw') : el.querySelector('.chart-draw');
     const sess = i === 0 ? $('sessMarks') : el.querySelector('.sess-marks');
-    return { el: el, host: host, overlay: overlay, draw: draw, sess: sess };
+    const vp = i === 0 ? $('vpLayer') : el.querySelector('.vp-layer');
+    return { el: el, host: host, overlay: overlay, draw: draw, sess: sess, vp: vp };
   }
 
   function destroyPaneChart(pane) {
@@ -5914,6 +5922,7 @@
         overlay: dom.overlay,
         draw: dom.draw,
         sess: dom.sess,
+        vp: dom.vp,
         chart: prev.chart || null,
         series: prev.series || null,
         bars: prev.bars || [],
@@ -6399,6 +6408,19 @@
     if (window.TDInfo) {
       TDInfo.init({
         coins: COINS.map((c) => ({ id: c.id, label: c.label || c.id, hl: c.hl || null }))
+      });
+    }
+    if (window.TDFootprint) {
+      TDFootprint.init({
+        getCoin: function () { return currentCoin(); },
+        getPlatform: function () { return state.platform; },
+        getTf: function () { return state.tf; },
+        getChart: function () { return chart; },
+        getSeries: function () { return series; },
+        getBars: function () { return bars; },
+        getHost: function () { return (typeof mcLayer === 'function' ? mcLayer('vp') : $('vpLayer')); },
+        tickSize: function (px) { return tickSizeOf(px); },
+        hlCoin: function () { const c = currentCoin(); return (c && c.hl && c.hl.coin) || null; }
       });
     }
     if (window.TDHolders) {

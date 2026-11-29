@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129h" />
+  <link rel="stylesheet" href="app.css?v=20261129i" />
 </head>
 <body>
   <div class="shell">
@@ -102,6 +102,10 @@
       <div class="chart-wrap" id="chartWrap">
         <div class="chart-topbar">
           <div class="tf-row" id="tfRow" role="tablist" aria-label="Timeframe"></div>
+          <div class="vp-toggles" id="vpToggles" role="group" aria-label="Volume tools">
+            <button type="button" class="vp-tog on" id="btnVpProfile" aria-pressed="true" title="Volume profile on the price axis, built from trades since this chart was opened">Profile</button>
+            <button type="button" class="vp-tog" id="btnVpFootprint" aria-pressed="false" title="Footprint: bid and ask volume at each price inside candles, from trades since this load">Footprint</button>
+          </div>
           <button type="button" class="mc-btn" id="btnMultiChart" title="Multi-Chart" aria-label="Multi-Chart" aria-haspopup="true" aria-expanded="false">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <rect x="1.5" y="1.5" width="5.5" height="13" rx="0.8" stroke="currentColor" stroke-width="1.3"/>
@@ -129,6 +133,7 @@
             <div id="sessMarks" class="sess-marks" aria-hidden="true"></div>
             <div id="chartOverlay" class="chart-overlay"></div>
             <div id="chartDraw" class="chart-draw"></div>
+            <div id="vpLayer" class="vp-layer" aria-hidden="true"></div>
             <div id="tradeTip" class="trade-tip" hidden></div>
           </div>
         </div>
@@ -375,9 +380,10 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="info-data.js?v=20261129h"></script>
-  <script src="info.js?v=20261129h"></script>
-  <script src="holders.js?v=20261129h"></script>
-  <script src="app.js?v=20261129h"></script>
+  <script src="info-data.js?v=20261129i"></script>
+  <script src="info.js?v=20261129i"></script>
+  <script src="holders.js?v=20261129i"></script>
+  <script src="footprint.js?v=20261129i"></script>
+  <script src="app.js?v=20261129i"></script>
 </body>
 </html>

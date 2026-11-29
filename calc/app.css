@@ -1337,7 +1337,7 @@ input[type=range] { width: 100%; accent-color: #fff; height: 28px; }
 .mc-btn {
   pointer-events: auto;
   flex: none;
-  margin-left: auto;
+  margin-left: 4px;
   width: 26px; height: 22px;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 4px;
@@ -1609,3 +1609,23 @@ body.multi-chart .chart-pane .trade-tip { pointer-events: none; }
   .hold-col-m .hold-panel, .hold-col-r .hold-panel.grow { flex: 1; }
   #holdPos, #holdTape { overflow: auto; }
 }
+
+/* ===== Volume profile / footprint ===== */
+.vp-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
+.vp-layer canvas { width: 100%; height: 100%; display: block; }
+.vp-toggles {
+  pointer-events: auto;
+  margin-left: auto;
+  display: flex; align-items: center; gap: 4px;
+}
+.vp-tog {
+  height: 22px; padding: 0 7px;
+  font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  border-radius: 4px; background: transparent; color: #8a8a8a;
+  border: 1px solid transparent; cursor: pointer;
+}
+.vp-tog:hover { color: #ddd; background: rgba(255,255,255,.08); }
+.vp-tog.on { color: #86e8a8; border-color: #1f6b3a; background: rgba(134,232,168,.08); }
+.vp-tog.on.fp { color: #c084fc; border-color: #5b3a86; background: rgba(192,132,252,.10); }
+.mc-btn { margin-left: 4px; }
+body.multi-chart .chart-pane .vp-layer { position: absolute; inset: 0; }
