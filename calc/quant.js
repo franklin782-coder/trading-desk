@@ -30,6 +30,9 @@
   var cotId = 'btc';
   var cache = {};
   var cotCache = {};
+  var painted = {};
+  var rootRo = null;
+  var paintRetry = 0;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -183,7 +186,7 @@
   }
   function lineChart(cv, pts, color, fmtY) {
     var box = fitCanvas(cv);
-    if (!box || !pts || pts.length < 2) return;
+    if (!box || !pts || pts.length < 2) return false;
     var ctx = box.ctx, w = box.w, h = box.h;
     var pad = { l: 52, r: 8, t: 10, b: 22 };
     var i, lo = Infinity, hi = -Infinity;
@@ -224,6 +227,7 @@
       else ctx.moveTo(xAt(i), yAt(pts[i].y));
     }
     ctx.stroke();
+    return true;
   }
 
   function histChart(cv, rets) {
@@ -311,9 +315,9 @@
   function multiLine(cv, series, colors) {
     var pts = [];
     series.forEach(function (s) { s.pts.forEach(function (p) { pts.push(p.y); }); });
-    if (!pts.length) return;
+    if (!pts.length) return false;
     var box = fitCanvas(cv);
-    if (!box) return;
+    if (!box) return false;
     var ctx = box.ctx, w = box.w, h = box.h;
     var pad = { l: 56, r: 8, t: 10, b: 22 };
     var lo = Math.min.apply(null, pts), hi = Math.max.apply(null, pts);
@@ -355,6 +359,7 @@
       ctx.fillText(fmtWhen(series[0].pts[n - 1].t), w - pad.r, h - 6);
       ctx.textAlign = 'left';
     }
+    return true;
   }
 
   function setStatus(id, html) {
@@ -441,20 +446,24 @@
       for (var i = 1; i < bars.length; i++) {
         if (bars[i - 1].c > 0 && bars[i].c > 0) rets.push((bars[i].c - bars[i - 1].c) / bars[i - 1].c);
       }
+      painted.rets = rets;
+      if (rets.length < 5) { setStatus('qRetStat', 'Not enough candles'); return; }
       var st = histChart($('qRetCv'), rets);
-      if (!st) { setStatus('qRetStat', 'Not enough candles'); return; }
+      if (!st) { schedulePaintRetry(); setStatus('qRetStat', 'Loading chart…'); return; }
       setStatus('qRetStat',
         '<b>' + rets.length + '</b> ' + esc(retTf) + ' returns · mean <b>' + (st.mean * 100).toFixed(3) + '%</b> · σ <b>' +
         (st.std * 100).toFixed(3) + '%</b> · purple = normal curve');
     }).catch(function (e) {
-      setStatus('qRetStat', 'Could not load candles' + (e && e.message ? ' · ' + esc(e.message) : ''));
+      setStatus('qRetStat', 'Could not load candles' + (e && e.message ? ' · ' + esc(e.message) : '') +
+        '. <button type="button" class="quant-retry" data-q-retry="market">Retry</button>');
     });
 
     fetchFunding(hl, 60).then(function (rows) {
       if (!visible) return;
       if (!rows.length) { setStatus('qFundStat', 'No funding history'); return; }
       var pts = rows.map(function (r) { return { t: r.time, y: num(r.fundingRate) * 100 }; });
-      lineChart($('qFundCv'), pts, '#4ea2ff', function (v) { return v.toFixed(4) + '%'; });
+      painted.fund = pts;
+      if (!lineChart($('qFundCv'), pts, '#4ea2ff', function (v) { return v.toFixed(4) + '%'; })) schedulePaintRetry();
       var last = pts[pts.length - 1];
       var avg = pts.reduce(function (s, p) { return s + p.y; }, 0) / pts.length;
       var apr = last.y * 24 * 365;
@@ -464,7 +473,8 @@
       var sub = $('qFundSub');
       if (sub) sub.textContent = esc(m.label) + ' · Hyperliquid';
     }).catch(function (e) {
-      setStatus('qFundStat', 'Funding unavailable' + (e && e.message ? ' · ' + esc(e.message) : ''));
+      setStatus('qFundStat', 'Funding unavailable' + (e && e.message ? ' · ' + esc(e.message) : '') +
+        '. <button type="button" class="quant-retry" data-q-retry="market">Retry</button>');
     });
 
     var oiP = m.binance ? fetchBinanceOi(m.binance).catch(function () { return null; }) : Promise.resolve(null);
@@ -472,7 +482,8 @@
       if (!visible) return;
       if (rows && rows.length > 2) {
         var pts = rows.map(function (r) { return { t: r.t, y: r.oi }; });
-        lineChart($('qOiCv'), pts, '#00ff9c', function (v) { return fmtUsd(v); });
+        painted.oi = { pts: pts, fmt: 'usd' };
+        if (!lineChart($('qOiCv'), pts, '#00ff9c', function (v) { return fmtUsd(v); })) schedulePaintRetry();
         var last = pts[pts.length - 1];
         setStatus('qOiStat', 'Binance USD-M · last <b>' + fmtUsd(last.y) + '</b> · 4h, ' + pts.length + ' points');
         var sub = $('qOiSub');
@@ -486,7 +497,8 @@
         var packed = cotSeries(cotSpec, rows);
         if (packed.length < 2) { setStatus('qOiStat', 'No open-interest history'); return; }
         var pts = packed.map(function (p) { return { t: p.t, y: p.s.oi }; });
-        lineChart($('qOiCv'), pts, '#00ff9c', function (v) { return Math.round(v).toLocaleString('en-US'); });
+        painted.oi = { pts: pts, fmt: 'int' };
+        if (!lineChart($('qOiCv'), pts, '#00ff9c', function (v) { return Math.round(v).toLocaleString('en-US'); })) schedulePaintRetry();
         var last = pts[pts.length - 1];
         setStatus('qOiStat', 'CME Bitcoin futures OI (weekly) · last <b>' + Math.round(last.y).toLocaleString('en-US') + '</b> contracts · perp history was blocked here');
         var sub = $('qOiSub');
@@ -521,31 +533,74 @@
       }
       var leg = $('qCotLeg');
       if (leg) leg.innerHTML = legend;
-      multiLine($('qCotCv'), series, colors);
+      painted.cot = { series: series, colors: colors };
+      if (!multiLine($('qCotCv'), series, colors)) schedulePaintRetry();
       var last = packed[packed.length - 1];
       var lastNet = spec.kind === 'tff' ? last.s.lev : last.s.nc;
       setStatus('qCotStat',
         packed.length + ' weeks · last ' + fmtWhen(last.t) + ' · OI <b>' + Math.round(last.s.oi).toLocaleString('en-US') + '</b> contracts · net <b>' +
         (lastNet >= 0 ? '+' : '') + Math.round(lastNet).toLocaleString('en-US') + '</b>');
     }).catch(function (e) {
-      setStatus('qCotStat', 'CFTC unavailable' + (e && e.message ? ' · ' + esc(e.message) : '') + '. A public snapshot will be used if CORS is blocked.');
+      setStatus('qCotStat', 'CFTC unavailable' + (e && e.message ? ' · ' + esc(e.message) : '') +
+        '. <button type="button" class="quant-retry" data-q-retry="cot">Retry</button>');
     });
   }
 
+  function schedulePaintRetry() {
+    if (paintRetry) return;
+    paintRetry = requestAnimationFrame(function () {
+      paintRetry = 0;
+      if (!visible) return;
+      replayPaint();
+    });
+  }
+  function replayPaint() {
+    if (painted.rets && painted.rets.length >= 5) histChart($('qRetCv'), painted.rets);
+    if (painted.fund) lineChart($('qFundCv'), painted.fund, '#4ea2ff', function (v) { return v.toFixed(4) + '%'; });
+    if (painted.oi) {
+      var fmt = painted.oi.fmt === 'int'
+        ? function (v) { return Math.round(v).toLocaleString('en-US'); }
+        : function (v) { return fmtUsd(v); };
+      lineChart($('qOiCv'), painted.oi.pts, '#00ff9c', fmt);
+    }
+    if (painted.cot) multiLine($('qCotCv'), painted.cot.series, painted.cot.colors);
+  }
+  function bindRootResize() {
+    var root = $('quantRoot');
+    if (!root || typeof ResizeObserver === 'undefined') return;
+    if (rootRo) { try { rootRo.disconnect(); } catch (e) { /* */ } }
+    rootRo = new ResizeObserver(function () { if (visible) schedulePaintRetry(); });
+    rootRo.observe(root);
+  }
   function show() {
     visible = true;
     var scr = $('screenQuant');
     if (scr) scr.classList.add('on');
     var cur = opts.getCoin && opts.getCoin();
     if (cur && cur.id) coinId = cur.id;
+    painted = {};
     renderShell();
+    var root = $('quantRoot');
+    if (root) root.setAttribute('data-ready', '1');
+    bindRootResize();
     loadMarket();
     loadCot();
+    requestAnimationFrame(function () { schedulePaintRetry(); });
+    if (root && !root._qRetry) {
+      root._qRetry = true;
+      root.addEventListener('click', function (ev) {
+        var b = ev.target && ev.target.closest && ev.target.closest('[data-q-retry]');
+        if (!b) return;
+        if (b.getAttribute('data-q-retry') === 'cot') loadCot();
+        else loadMarket();
+      });
+    }
   }
   function hide() {
     visible = false;
     var scr = $('screenQuant');
     if (scr) scr.classList.remove('on');
+    if (paintRetry) { cancelAnimationFrame(paintRetry); paintRetry = 0; }
   }
   function init(o) { opts = o || {}; }
 

@@ -1704,17 +1704,28 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129s';
+    return (m && m[1]) || '20261129t';
   })();
   const featureWait = {};
+  function featureSrc(file) {
+    const el = document.querySelector('script[src*="app.js"]');
+    const src = el && el.src;
+    if (src) return src.replace(/app\.js(\?.*)?$/, file);
+    return file;
+  }
   function loadScript(src) {
     return new Promise(function (resolve, reject) {
       const found = document.querySelector('script[src="' + src + '"]');
-      if (found) { resolve(); return; }
+      if (found) {
+        if (found.getAttribute('data-ok') === '1') { resolve(); return; }
+        found.addEventListener('load', function () { resolve(); }, { once: true });
+        found.addEventListener('error', function () { reject(new Error('Failed to load ' + src)); }, { once: true });
+        return;
+      }
       const el = document.createElement('script');
       el.src = src;
-      el.onload = function () { resolve(); };
-      el.onerror = function () { reject(new Error('Failed to load ' + src)); };
+      el.onload = function () { el.setAttribute('data-ok', '1'); resolve(); };
+      el.onerror = function () { el.remove(); reject(new Error('Failed to load ' + src)); };
       document.head.appendChild(el);
     });
   }
@@ -1772,21 +1783,26 @@
   }
   function ensureFeature(name) {
     if (featureWait[name]) return featureWait[name];
+    let job;
     if (name === 'info') {
-      featureWait[name] = loadScript('info-data.js?v=' + SCRIPT_VER)
-        .then(function () { return loadScript('info.js?v=' + SCRIPT_VER); })
+      job = loadScript(featureSrc('info-data.js?v=' + SCRIPT_VER))
+        .then(function () { return loadScript(featureSrc('info.js?v=' + SCRIPT_VER)); })
         .then(wireInfo);
     } else if (name === 'holders') {
-      featureWait[name] = loadScript('holders.js?v=' + SCRIPT_VER).then(wireHolders);
+      job = loadScript(featureSrc('holders.js?v=' + SCRIPT_VER)).then(wireHolders);
     } else if (name === 'heatmap') {
-      featureWait[name] = loadScript('heatmap.js?v=' + SCRIPT_VER).then(wireHeatmap);
+      job = loadScript(featureSrc('heatmap.js?v=' + SCRIPT_VER)).then(wireHeatmap);
     } else if (name === 'quant') {
-      featureWait[name] = loadScript('quant.js?v=' + SCRIPT_VER).then(wireQuant);
+      job = loadScript(featureSrc('quant.js?v=' + SCRIPT_VER)).then(wireQuant);
     } else if (name === 'journal') {
-      featureWait[name] = loadScript('journal.js?v=' + SCRIPT_VER).then(wireJournal);
+      job = loadScript(featureSrc('journal.js?v=' + SCRIPT_VER)).then(wireJournal);
     } else {
-      featureWait[name] = Promise.resolve();
+      job = Promise.resolve();
     }
+    featureWait[name] = job.then(function (v) { return v; }, function (err) {
+      delete featureWait[name];
+      throw err;
+    });
     return featureWait[name];
   }
 
@@ -1812,14 +1828,28 @@
     if (quantBtn) quantBtn.classList.toggle('on', name === 'quant');
     if (journalBtn) journalBtn.classList.toggle('on', name === 'journal');
     if (name === 'info' || name === 'holders' || name === 'heatmap' || name === 'quant' || name === 'journal') {
+      const rootId = { info: 'infoRoot', holders: 'holdersRoot', heatmap: 'heatmapRoot', quant: 'quantRoot', journal: 'journalRoot' }[name];
+      if (rootId && $(rootId) && !$(rootId).getAttribute('data-ready') && !$(rootId).innerHTML.trim()) {
+        $(rootId).innerHTML = '<div class="quant-stat" id="featureLoading">Loading…</div>';
+      }
       ensureFeature(name).then(function () {
         if (state.view !== name) return;
         if (name === 'info' && window.TDInfo) TDInfo.show();
-        if (name === 'holders' && window.TDHolders) TDHolders.show();
-        if (name === 'heatmap' && window.TDHeatmap) TDHeatmap.show();
-        if (name === 'quant' && window.TDQuant) TDQuant.show();
-        if (name === 'journal' && window.TDJournal) TDJournal.show();
-      }).catch(function (e) { console.error(e); });
+        else if (name === 'holders' && window.TDHolders) TDHolders.show();
+        else if (name === 'heatmap' && window.TDHeatmap) TDHeatmap.show();
+        else if (name === 'quant' && window.TDQuant) TDQuant.show();
+        else if (name === 'journal' && window.TDJournal) TDJournal.show();
+        else if (rootId && $(rootId)) {
+          $(rootId).innerHTML = '<div class="quant-stat">Could not start this tab. <button type="button" class="quant-retry" data-feature-retry="' + name + '">Retry</button></div>';
+        }
+      }).catch(function (e) {
+        console.error(e);
+        if (state.view !== name) return;
+        const root = rootId && $(rootId);
+        if (root) {
+          root.innerHTML = '<div class="quant-stat">Could not load this tab' + (e && e.message ? ' · ' + String(e.message).replace(/[<>]/g, '') : '') + '. <button type="button" class="quant-retry" data-feature-retry="' + name + '">Retry</button></div>';
+        }
+      });
     }
     if (prev === 'info' && name !== 'info' && window.TDInfo) TDInfo.hide();
     if (prev === 'holders' && name !== 'holders' && window.TDHolders) TDHolders.hide();
@@ -1832,7 +1862,7 @@
       document.querySelectorAll('#tabbar [data-view]').forEach((b) => {
         b.classList.toggle('on', b.getAttribute('data-view') === name);
       });
-      requestAnimationFrame(() => { sizeChart(); renderOverlay(); renderDrawings(); renderSessionMarks(); });
+      requestAnimationFrame(() => { sizeChart(); requestDecorPaint(); });
       renderPositions();
       renderAccount();
       return;
@@ -2199,20 +2229,14 @@
   function bindChartResize() {
     const el = $('chartWrap') || $('chart');
     if (!el || el._tdRo || typeof ResizeObserver === 'undefined') return;
-    let roRaf = 0, roDec = 0;
+    let roRaf = 0;
     el._tdRo = new ResizeObserver(function () {
       if (roRaf) return;
       roRaf = requestAnimationFrame(function () {
         roRaf = 0;
         sizeChart();
-        if (roDec) return;
-        roDec = setTimeout(function () {
-          roDec = 0;
-          renderOverlay();
-          renderDrawings();
-          renderSessionMarks();
-          placeTradeTip();
-        }, 80);
+        requestDecorPaint();
+        placeTradeTip();
       });
     });
     el._tdRo.observe(el);
@@ -2556,10 +2580,13 @@
       bindPaneChartEvents(pane);
     } else {
       chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
-        renderOverlay(); renderDrawings(); renderSessionMarks();
+        requestDecorPaint();
         placeTradeTip();
         maybeLoadOlder(range);
       });
+      if (chart.timeScale().subscribeVisibleTimeRangeChange) {
+        chart.timeScale().subscribeVisibleTimeRangeChange(function () { requestDecorPaint(); });
+      }
       chart.subscribeCrosshairMove(function (param) { onTradeTipCrosshair(param); });
       chartRangeBound = true;
     }
@@ -2574,6 +2601,7 @@
     refreshTradeMarkers();
     sizeChart();
     if (!opts || opts.fit !== false) showRecentBars();
+    refreshDecorAfterLayout();
     if (bars.length && bars[bars.length - 1].close > 0) {
       const close = bars[bars.length - 1].close;
       if (!want || want.coin === state.coin) {
@@ -2740,9 +2768,7 @@
       if (typeof subscribeMcExtras === 'function') subscribeMcExtras();
     }
     if (!background) {
-      renderOverlay();
-      renderDrawings();
-      renderSessionMarks();
+      refreshDecorAfterLayout();
       refreshTradeMarkers();
       renderLiveSrc();
       renderAssetHead();
@@ -2803,7 +2829,7 @@
       } catch (e) { /* */ }
     }
     histLoading = false;
-    renderOverlay(); renderDrawings(); renderSessionMarks();
+    refreshDecorAfterLayout();
     /* If the user is still zoomed out against the new left edge, keep fetching. */
     try {
       const next = chart.timeScale().getVisibleLogicalRange();
@@ -4758,11 +4784,24 @@
       decorTimer = 0;
       if (document.hidden) return;
       decorAt = Date.now();
-      renderOverlay();
-      renderDrawings();
-      if (crosshair) renderCrosshair();
       patchLiveUi();
     }, wait);
+  }
+  let decorRaf = 0;
+  function requestDecorPaint() {
+    if (document.hidden) return;
+    if (decorRaf) return;
+    decorRaf = requestAnimationFrame(function () {
+      decorRaf = 0;
+      renderOverlay();
+      renderDrawings();
+      renderSessionMarks();
+      if (crosshair) renderCrosshair();
+    });
+  }
+  function refreshDecorAfterLayout() {
+    requestDecorPaint();
+    requestAnimationFrame(function () { requestDecorPaint(); });
   }
   let headAt = 0, headTimer = 0;
   function scheduleHead() {
@@ -4845,6 +4884,7 @@
       }
     }
     if ((book.positions && book.positions.length) || (book.pending && book.pending.length)) tickBook();
+    requestDecorPaint();
     scheduleHead();
     scheduleDecor();
     const sub = $('orderSub');
@@ -5176,9 +5216,16 @@
     try { localStorage.setItem(DRAW_KEY, JSON.stringify(drawings)); } catch (e) { /* */ }
     notifySync();
   }
+  function drawStoreId(coin, plat) {
+    return (plat || state.platform || 'aster') + ':' + (coin || state.coin || '');
+  }
   function coinDraws() {
-    const id = state.coin;
-    if (!Array.isArray(drawings[id])) drawings[id] = [];
+    const id = drawStoreId();
+    if (!Array.isArray(drawings[id])) {
+      drawings[id] = (Array.isArray(drawings[state.coin]) && drawings[state.coin].length)
+        ? drawings[state.coin].slice()
+        : [];
+    }
     return drawings[id];
   }
   function xAtTime(t) {
@@ -5474,38 +5521,38 @@
     renderDrawings();
   }
   function pushDrawUndo() {
-    const id = state.coin;
+    const id = drawStoreId();
     if (!drawUndo[id]) drawUndo[id] = [];
     drawUndo[id].push(JSON.parse(JSON.stringify(coinDraws())));
     if (drawUndo[id].length > 40) drawUndo[id].shift();
   }
   function undoDraw() {
-    const id = state.coin;
+    const id = drawStoreId();
     const st = drawUndo[id];
     if (!st || !st.length) return false;
     drawings[id] = st.pop();
     selectedDraw = null;
     saveDrawings();
-    renderDrawings();
+    requestDecorPaint();
     return true;
   }
   function deleteSelectedDraw() {
     if (!selectedDraw) return false;
     pushDrawUndo();
-    drawings[state.coin] = coinDraws().filter((d) => d.id !== selectedDraw);
+    drawings[drawStoreId()] = coinDraws().filter((d) => d.id !== selectedDraw);
     selectedDraw = null;
     saveDrawings();
-    renderDrawings();
+    requestDecorPaint();
     return true;
   }
   function clearAllDraws() {
     if (!coinDraws().length) return;
     if (!confirm('Clear all drawings on ' + state.coin + '?')) return;
     pushDrawUndo();
-    drawings[state.coin] = [];
+    drawings[drawStoreId()] = [];
     selectedDraw = null;
     saveDrawings();
-    renderDrawings();
+    requestDecorPaint();
   }
 
   function bindChartUi() {
@@ -5859,11 +5906,13 @@
         if (liveRaf) { clearTimeout(liveRaf); cancelAnimationFrame(liveRaf); liveRaf = 0; }
         if (decorTimer) { clearTimeout(decorTimer); decorTimer = 0; }
         if (headTimer) { clearTimeout(headTimer); headTimer = 0; }
+        if (decorRaf) { cancelAnimationFrame(decorRaf); decorRaf = 0; }
         if (obTimer) { clearTimeout(obTimer); obTimer = 0; }
         pendingTick = null;
         if (window.TDFootprint && typeof TDFootprint.pause === 'function') TDFootprint.pause();
       } else {
         if (window.TDFootprint && typeof TDFootprint.resume === 'function') TDFootprint.resume();
+        requestDecorPaint();
         scheduleHead();
         scheduleDecor();
         scheduleOb();
@@ -6283,12 +6332,17 @@
     pane.chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
       if (mcSyncing) return;
       if (pane.i === mc.active) {
-        renderOverlay(); renderDrawings(); renderSessionMarks();
+        requestDecorPaint();
         placeTradeTip();
         maybeLoadOlder(range);
       }
       syncPaneTimes(pane);
     });
+    if (pane.chart.timeScale().subscribeVisibleTimeRangeChange) {
+      pane.chart.timeScale().subscribeVisibleTimeRangeChange(function () {
+        if (!mcSyncing && pane.i === mc.active) requestDecorPaint();
+      });
+    }
     pane.chart.subscribeCrosshairMove(function (param) {
       if (pane.i === mc.active) onTradeTipCrosshair(param);
       syncPaneCrosshair(pane, param);
@@ -6909,6 +6963,12 @@
     if ($('btnHeatmapClose')) $('btnHeatmapClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     if ($('btnDeskQuant')) $('btnDeskQuant').onclick = () => setView('quant');
     if ($('btnQuantClose')) $('btnQuantClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
+    document.addEventListener('click', function (ev) {
+      const btn = ev.target && ev.target.closest && ev.target.closest('[data-feature-retry]');
+      if (!btn) return;
+      const name = btn.getAttribute('data-feature-retry');
+      if (name) setView(name);
+    });
     if ($('btnDeskJournal')) $('btnDeskJournal').onclick = () => setView('journal');
     if ($('btnJournalClose')) $('btnJournalClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     syncDesktopLayout();

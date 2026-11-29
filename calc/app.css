@@ -1911,13 +1911,19 @@ body.multi-chart .chart-pane .vp-layer { position: absolute; inset: 0; }
   body.view-quant #screenQuant { display: flex !important; }
   body.view-quant .quant-top { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #1a1a22; flex: none; min-height: 40px; }
   body.view-quant #btnQuantClose { display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 6px; background: #161616; color: #ddd; font-size: 11px; font-weight: 700; border: 0; cursor: pointer; }
-  #quantRoot { padding: 8px 10px 10px; overflow: hidden; }
+  #quantRoot { flex: 1; min-height: 0; padding: 8px 10px 10px; overflow: auto; }
   .quant-desk {
     grid-template-columns: 1fr 1fr;
-    grid-template-rows: 1fr 1fr;
-    height: 100%; overflow: hidden;
+    grid-template-rows: minmax(220px, 1fr) minmax(220px, 1fr);
+    height: 100%; min-height: 460px; overflow: auto;
   }
-  .quant-card { min-height: 0; }
+  .quant-card { min-height: 220px; }
+}
+.quant-retry {
+  display: inline-flex; align-items: center; height: 22px; margin-left: 8px;
+  padding: 0 8px; border-radius: 6px; background: #161616; color: #00ff9c;
+  border: 1px solid #146b45; font-size: 10px; font-weight: 800; letter-spacing: .04em;
+  text-transform: uppercase; cursor: pointer;
 }
 @media (max-width: 1023px) {
   .quant-top { display: none; }
