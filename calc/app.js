@@ -982,6 +982,7 @@
     if (syncApplying) return;
     const api = window.TradingDeskSync;
     if (api && typeof api.notifyLocalChange === 'function') api.notifyLocalChange();
+    if (window.TDJournal && typeof TDJournal.onBookChange === 'function') TDJournal.onBookChange();
   }
   function savePaper() {
     try { localStorage.setItem(PAPER_KEY, JSON.stringify(book)); } catch (e) { /* */ }
@@ -1701,7 +1702,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129n';
+    return (m && m[1]) || '20261129o';
   })();
   const featureWait = {};
   function loadScript(src) {
@@ -1762,6 +1763,11 @@
       getPlatform: function () { return state.platform; }
     });
   }
+  function wireJournal() {
+    if (window.TDJournal) TDJournal.init({
+      getBook: function () { return book; }
+    });
+  }
   function ensureFeature(name) {
     if (featureWait[name]) return featureWait[name];
     if (name === 'info') {
@@ -1774,6 +1780,8 @@
       featureWait[name] = loadScript('heatmap.js?v=' + SCRIPT_VER).then(wireHeatmap);
     } else if (name === 'quant') {
       featureWait[name] = loadScript('quant.js?v=' + SCRIPT_VER).then(wireQuant);
+    } else if (name === 'journal') {
+      featureWait[name] = loadScript('journal.js?v=' + SCRIPT_VER).then(wireJournal);
     } else {
       featureWait[name] = Promise.resolve();
     }
@@ -1787,30 +1795,35 @@
     document.body.classList.toggle('view-holders', name === 'holders');
     document.body.classList.toggle('view-heatmap', name === 'heatmap');
     document.body.classList.toggle('view-quant', name === 'quant');
+    document.body.classList.toggle('view-journal', name === 'journal');
     const tradeNav = $('deskNavTrade');
     const infoBtn = $('btnDeskInfo');
     const holdBtn = $('btnDeskHolders');
     const heatBtn = $('btnDeskHeatmap');
     const quantBtn = $('btnDeskQuant');
-    const overlayViews = name === 'info' || name === 'holders' || name === 'heatmap' || name === 'quant';
+    const journalBtn = $('btnDeskJournal');
+    const overlayViews = name === 'info' || name === 'holders' || name === 'heatmap' || name === 'quant' || name === 'journal';
     if (tradeNav) tradeNav.classList.toggle('on', !overlayViews);
     if (infoBtn) infoBtn.classList.toggle('on', name === 'info');
     if (holdBtn) holdBtn.classList.toggle('on', name === 'holders');
     if (heatBtn) heatBtn.classList.toggle('on', name === 'heatmap');
     if (quantBtn) quantBtn.classList.toggle('on', name === 'quant');
-    if (name === 'info' || name === 'holders' || name === 'heatmap' || name === 'quant') {
+    if (journalBtn) journalBtn.classList.toggle('on', name === 'journal');
+    if (name === 'info' || name === 'holders' || name === 'heatmap' || name === 'quant' || name === 'journal') {
       ensureFeature(name).then(function () {
         if (state.view !== name) return;
         if (name === 'info' && window.TDInfo) TDInfo.show();
         if (name === 'holders' && window.TDHolders) TDHolders.show();
         if (name === 'heatmap' && window.TDHeatmap) TDHeatmap.show();
         if (name === 'quant' && window.TDQuant) TDQuant.show();
+        if (name === 'journal' && window.TDJournal) TDJournal.show();
       }).catch(function (e) { console.error(e); });
     }
     if (prev === 'info' && name !== 'info' && window.TDInfo) TDInfo.hide();
     if (prev === 'holders' && name !== 'holders' && window.TDHolders) TDHolders.hide();
     if (prev === 'heatmap' && name !== 'heatmap' && window.TDHeatmap) TDHeatmap.hide();
     if (prev === 'quant' && name !== 'quant' && window.TDQuant) TDQuant.hide();
+    if (prev === 'journal' && name !== 'journal' && window.TDJournal) TDJournal.hide();
     if (isDesktop()) {
       if (name === 'calc') setRightTab('calc');
       else if (name === 'asset' || name === 'markets' || name === 'positions') setRightTab('trade');
@@ -1822,8 +1835,8 @@
       renderAccount();
       return;
     }
-    ['markets', 'asset', 'positions', 'calc', 'info', 'holders', 'heatmap', 'quant'].forEach((v) => {
-      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo', holders: 'screenHolders', heatmap: 'screenHeatmap', quant: 'screenQuant' };
+    ['markets', 'asset', 'positions', 'calc', 'info', 'holders', 'heatmap', 'quant', 'journal'].forEach((v) => {
+      const map = { markets: 'screenMarkets', asset: 'screenAsset', positions: 'screenPos', calc: 'screenCalc', info: 'screenInfo', holders: 'screenHolders', heatmap: 'screenHeatmap', quant: 'screenQuant', journal: 'screenJournal' };
       const el = $(map[v]);
       if (el) el.classList.toggle('on', v === name);
     });
@@ -6700,6 +6713,8 @@
     if ($('btnHeatmapClose')) $('btnHeatmapClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     if ($('btnDeskQuant')) $('btnDeskQuant').onclick = () => setView('quant');
     if ($('btnQuantClose')) $('btnQuantClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
+    if ($('btnDeskJournal')) $('btnDeskJournal').onclick = () => setView('journal');
+    if ($('btnJournalClose')) $('btnJournalClose').onclick = () => setView(state.coin ? 'asset' : 'markets');
     syncDesktopLayout();
     renderTf();
     renderAll();

@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129n" />
+  <link rel="stylesheet" href="app.css?v=20261129o" />
 </head>
 <body>
   <div class="shell">
@@ -27,6 +27,7 @@
         <button type="button" id="btnDeskHolders">Holders</button>
         <button type="button" id="btnDeskHeatmap">Heatmap</button>
         <button type="button" id="btnDeskQuant">Quant</button>
+        <button type="button" id="btnDeskJournal">Journal</button>
       </nav>
       <div class="desk-bal">
         <div>
@@ -333,6 +334,14 @@
       <div id="quantRoot"></div>
     </section>
 
+    <section id="screenJournal" class="screen">
+      <header class="info-top journal-top">
+        <div class="sec-title">Journal</div>
+        <button type="button" id="btnJournalClose">Back</button>
+      </header>
+      <div id="journalRoot"></div>
+    </section>
+
 
     <nav class="tabbar" id="tabbar" aria-label="App">
       <button type="button" data-view="markets" class="on">Markets</button>
@@ -343,6 +352,7 @@
       <button type="button" data-view="holders">Holders</button>
       <button type="button" data-view="heatmap">Heatmap</button>
       <button type="button" data-view="quant">Quant</button>
+      <button type="button" data-view="journal">Journal</button>
     </nav>
   </div>
 
@@ -421,7 +431,7 @@
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="footprint.js?v=20261129n"></script>
-  <script src="app.js?v=20261129n"></script>
+  <script src="footprint.js?v=20261129o"></script>
+  <script src="app.js?v=20261129o"></script>
 </body>
 </html>
