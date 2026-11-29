@@ -563,6 +563,7 @@
     el.className = 'v' + (isFinite(fund) && fund !== 0 ? (fund > 0 ? ' up' : ' dn') : '');
   }
   function tickSessionClocks() {
+    if (document.hidden) return;
     renderSessionPill();
     renderFundingTick();
     updateTabTitle();
@@ -1256,6 +1257,7 @@
       }
     });
     hlCache = { at: Date.now(), map: map };
+    rebuildVenueIndex();
     if (mktPicker.open) renderMktPicker({ keepScroll: true });
     return map;
   }
@@ -1702,7 +1704,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129r';
+    return (m && m[1]) || '20261129s';
   })();
   const featureWait = {};
   function loadScript(src) {
@@ -3039,7 +3041,8 @@
         '<div class="tv-limit-box" data-drag-limit="' + o.id + '">Limit ' + side + ' ' + qty + ' @ ' + fmtPrice(o.entry) +
         '<button type="button" class="tv-x" data-cancel="' + o.id + '" aria-label="Cancel order">×</button></div></div>';
     });
-    el.innerHTML = html;
+    if (html) el.innerHTML = html;
+    else if (el.innerHTML) el.innerHTML = '';
     if (!mcDecorLock && typeof paintOtherPaneDecor === 'function') paintOtherPaneDecor();
   }
 
@@ -3055,12 +3058,16 @@
   }
 
   /* ——— render ——— */
+  let lastAccKey = '';
   function renderAccount() {
     const eq = equity(), upnl = upnlTotal();
+    const accKey = String(book.balance) + '|' + eq + '|' + upnl;
+    if (accKey === lastAccKey) return;
+    lastAccKey = accKey;
     const set = (id, val, cls) => {
       const el = $(id); if (!el) return;
-      el.textContent = val;
-      if (cls != null) el.className = cls;
+      if (el.textContent !== val) el.textContent = val;
+      if (cls != null && el.className !== cls) el.className = cls;
     };
     const pnlCls = 'bal-pnl' + (upnl > 0 ? ' up' : upnl < 0 ? ' dn' : '');
     set('hdrBal', fmtUsd(book.balance));
@@ -3103,53 +3110,66 @@
   }
 
   let markTick = { id: '', px: 0, dir: 0 };
+  let headIdent = '';
+  function setTextIf(el, text, cls) {
+    if (!el) return;
+    if (text != null && el.textContent !== text) el.textContent = text;
+    if (cls != null && el.className !== cls) el.className = cls;
+  }
   function renderAssetHead() {
+    if (document.hidden) return;
     const c = currentCoin();
+    const ident = state.platform + ':' + c.id;
+    if (ident !== headIdent) {
+      headIdent = ident;
+      setTextIf($('assetName'), c.name);
+      const logo = $('assetLogo');
+      const wrap = $('assetLogoWrap');
+      const fb = $('assetLogoFb');
+      if (fb) setTextIf(fb, (c.name || c.id || '•').slice(0, 2).toUpperCase());
+      if (logo) {
+        const srcs = logoCandidates(c.id);
+        let i = 0;
+        if (wrap) wrap.classList.remove('no-img');
+        logo.style.display = '';
+        logo.alt = c.name;
+        logo.onerror = function () {
+          i += 1;
+          if (i < srcs.length) logo.src = srcs[i];
+          else if (wrap) wrap.classList.add('no-img');
+        };
+        const next = srcs[0] || '';
+        if (logo.getAttribute('src') !== next) logo.src = next;
+      }
+      setTextIf($('assetLev'), levMax() + 'x');
+      const xyz = $('assetXyz');
+      if (xyz) {
+        xyz.hidden = !(isHl() && c.hl && c.hl.dex);
+        xyz.textContent = (c.hl && c.hl.dex && c.hl.dex !== 'xyz') ? c.hl.dex : 'xyz';
+      }
+      setTextIf($('statOracleLab'), isHl() ? 'Oracle' : 'Index');
+    }
+    patchAssetPrices(c);
+  }
+  function patchAssetPrices(c) {
+    c = c || currentCoin();
     const px = displayPx(c.id);
     const chg = dayChange[c.id];
     const meta = liveMeta[c.id] || {};
-    if ($('assetName')) $('assetName').textContent = c.name;
-    const logo = $('assetLogo');
-    const wrap = $('assetLogoWrap');
-    const fb = $('assetLogoFb');
-    if (fb) fb.textContent = (c.name || c.id || '•').slice(0, 2).toUpperCase();
-    if (logo) {
-      const srcs = logoCandidates(c.id);
-      let i = 0;
-      if (wrap) wrap.classList.remove('no-img');
-      logo.style.display = '';
-      logo.alt = c.name;
-      logo.onerror = function () {
-        i += 1;
-        if (i < srcs.length) logo.src = srcs[i];
-        else if (wrap) wrap.classList.add('no-img');
-      };
-      logo.src = srcs[0] || '';
-    }
-    if ($('assetLev')) $('assetLev').textContent = levMax() + 'x';
-    const xyz = $('assetXyz');
-    if (xyz) xyz.hidden = !(isHl() && c.hl && c.hl.dex);
-    if (xyz && c.hl && c.hl.dex && c.hl.dex !== 'xyz') xyz.textContent = c.hl.dex;
-    else if (xyz) xyz.textContent = 'xyz';
-    if ($('assetPx')) {
-      $('assetPx').textContent = fmtPrice(px, true, c);
-      $('assetPx').className = 'v ' + chgClass(chg);
-    }
+    if ($('assetPx')) setTextIf($('assetPx'), fmtPrice(px, true, c), 'v ' + chgClass(chg));
     const markEl = $('statMark');
     if (markEl) {
       const mk = meta.mark > 0 ? meta.mark : 0;
-      markEl.textContent = mk > 0 ? fmtPrice(mk, true, c) : '—';
       if (markTick.id !== c.id) { markTick = { id: c.id, px: mk, dir: 0 }; }
       else if (mk > 0 && markTick.px > 0) {
         if (mk > markTick.px + 1e-12) markTick.dir = 1;
         else if (mk < markTick.px - 1e-12) markTick.dir = -1;
         markTick.px = mk;
       } else if (mk > 0) markTick.px = mk;
-      markEl.className = 'v' + (markTick.dir > 0 ? ' up' : markTick.dir < 0 ? ' dn' : '');
+      setTextIf(markEl, mk > 0 ? fmtPrice(mk, true, c) : '—', 'v' + (markTick.dir > 0 ? ' up' : markTick.dir < 0 ? ' dn' : ''));
     }
-    if ($('statOracleLab')) $('statOracleLab').textContent = isHl() ? 'Oracle' : 'Index';
     const refPx = isHl() ? meta.oracle : meta.index;
-    if ($('statOracle')) $('statOracle').textContent = refPx > 0 ? fmtPrice(refPx, true, c) : '—';
+    setTextIf($('statOracle'), refPx > 0 ? fmtPrice(refPx, true, c) : '—');
     const chgEl = $('assetChg');
     if (chgEl) {
       let abs = meta.changeAbs;
@@ -3158,13 +3178,11 @@
       const signed = fmtSignedUsdPx(abs);
       if (signed) bits.push(signed);
       bits.push(fmtChgPct(chg));
-      chgEl.textContent = bits.join(' / ');
-      chgEl.className = 'v ' + chgClass(chg);
+      setTextIf(chgEl, bits.join(' / '), 'v ' + chgClass(chg));
     }
-    if ($('statVol')) $('statVol').textContent = meta.volume > 0 ? fmtUsdFull(meta.volume) : '—';
+    setTextIf($('statVol'), meta.volume > 0 ? fmtUsdFull(meta.volume) : '—');
     const mark = meta.mark > 0 ? meta.mark : px;
-    if ($('statOi')) $('statOi').textContent = meta.oi > 0 ? fmtUsdFull(meta.oi * (mark || 0)) : '—';
-    tickSessionClocks();
+    setTextIf($('statOi'), meta.oi > 0 ? fmtUsdFull(meta.oi * (mark || 0)) : '—');
     updateTabTitle();
   }
 
@@ -3274,31 +3292,37 @@
     el.innerHTML = html;
   }
   function patchLiveUi() {
-    document.querySelectorAll('.mkt-row[data-coin]').forEach((row) => {
-      const id = row.getAttribute('data-coin');
-      const px = displayPx(id);
-      const chg = dayChange[id];
-      const b = row.querySelector('.mkt-px b');
-      const c = row.querySelector('.mkt-px .chg, .mkt-px [class*="chg"]');
-      if (b) b.textContent = fmtPrice(px, true);
-      if (c) { c.textContent = fmtChgPct(chg); c.className = chgClass(chg); }
-    });
-    document.querySelectorAll('[data-mark]').forEach((el) => {
-      el.textContent = fmtPrice(markOf(el.getAttribute('data-mark')), true);
-    });
-    document.querySelectorAll('[data-notional]').forEach((el) => {
-      const p = (book.positions || []).find((x) => x.id === el.getAttribute('data-notional'));
-      if (p) el.textContent = fmtUsd(posNotional(p));
-    });
-    document.querySelectorAll('[data-pnl]').forEach((el) => {
-      const p = (book.positions || []).find((x) => x.id === el.getAttribute('data-pnl'));
-      if (!p) return;
-      const u = posPnl(p), roe = posRoe(p);
-      el.textContent = fmtUsd(u, true) + ' · ' + fmtPct(roe, true);
-      el.className = (el.className || '').replace(/\b(chg|up|dn)\b/g, '').trim() + ' ' + chgClass(u);
-    });
+    if (document.hidden) return;
+    if (mktPicker.open) {
+      document.querySelectorAll('.mkt-row[data-coin]').forEach((row) => {
+        const id = row.getAttribute('data-coin');
+        const px = displayPx(id);
+        const chg = dayChange[id];
+        const b = row.querySelector('.mkt-px b');
+        const c = row.querySelector('.mkt-px .chg, .mkt-px [class*="chg"]');
+        if (b) b.textContent = fmtPrice(px, true);
+        if (c) { c.textContent = fmtChgPct(chg); c.className = chgClass(chg); }
+      });
+      renderMktPicker({ keepScroll: true });
+    }
+    const pos = book.positions || [];
+    if (pos.length) {
+      document.querySelectorAll('[data-mark]').forEach((el) => {
+        el.textContent = fmtPrice(markOf(el.getAttribute('data-mark')), true);
+      });
+      document.querySelectorAll('[data-notional]').forEach((el) => {
+        const p = pos.find((x) => x.id === el.getAttribute('data-notional'));
+        if (p) el.textContent = fmtUsd(posNotional(p));
+      });
+      document.querySelectorAll('[data-pnl]').forEach((el) => {
+        const p = pos.find((x) => x.id === el.getAttribute('data-pnl'));
+        if (!p) return;
+        const u = posPnl(p), roe = posRoe(p);
+        el.textContent = fmtUsd(u, true) + ' · ' + fmtPct(roe, true);
+        el.className = (el.className || '').replace(/\b(chg|up|dn)\b/g, '').trim() + ' ' + chgClass(u);
+      });
+    }
     renderAccount();
-    if (mktPicker.open) renderMktPicker({ keepScroll: true });
   }
 
   function renderTf() {
@@ -4192,26 +4216,11 @@
     }
   }
   function handleBinanceMessage(msg) {
-    if (!isBinance()) return;
+    if (document.hidden || !isBinance()) return;
     const d = msg.data || msg;
     if (!d) return;
     if (Array.isArray(d)) {
-      d.forEach(function (row) {
-        if (!row || !row.s) return;
-        const px = parseFloat(row.p);
-        if (!(px > 0)) return;
-        const coin = COINS.find((c) => c.binance && c.binance.symbol === row.s);
-        if (!coin) return;
-        const extra = { mark: px };
-        const fund = parseFloat(row.r);
-        const indexPx = parseFloat(row.i);
-        const nft = parseFloat(row.T);
-        if (isFinite(fund)) extra.funding = fund;
-        if (indexPx > 0) extra.index = indexPx;
-        if (nft > 0) extra.nextFunding = nft;
-        setMeta(coin.id, extra);
-        if (coin.id === state.coin) renderAssetHead();
-      });
+      ingestMarkArray(d, binanceBySym);
       return;
     }
     const type = d.e;
@@ -4227,7 +4236,7 @@
       if (nft > 0) extra.nextFunding = nft;
       if (px > 0) extra.mark = px;
       setMeta(state.coin, extra);
-      renderAssetHead();
+      scheduleHead();
     }
     if (type === 'aggTrade') {
       const px = parseFloat(d.p);
@@ -4277,7 +4286,7 @@
     } catch (e) { ws = null; wsBackoff(); }
   }
   function handleMexcMessage(msg, sym) {
-    if (!isMexc() || !msg) return;
+    if (document.hidden || !isMexc() || !msg) return;
     const ch = msg.channel || msg.method || '';
     const d = msg.data || msg;
     if (ch.indexOf('ticker') >= 0 || (d && (d.lastPrice || d.fairPrice) && d.symbol)) {
@@ -4297,8 +4306,7 @@
       if (vol > 0) extra.volume = vol;
       setMeta(state.coin, extra);
       if (last > 0) applyTradeTick(last, 'mexc');
-      else if (fair > 0) { /* mark only */ renderAssetHead(); }
-      else renderAssetHead();
+      else scheduleHead();
       return;
     }
     if (ch.indexOf('deal') >= 0) {
@@ -4481,7 +4489,7 @@
   }
 
   function handleHlMessage(msg, coin) {
-    if (isHl() === false) return;
+    if (document.hidden || isHl() === false) return;
     const ch = msg.channel || msg.type;
     const d = msg.data;
     if (!d) return;
@@ -4511,8 +4519,8 @@
       const px = midForCoin(mids, currentCoin());
       if (px > 0) {
         setMeta(state.coin, { mid: px, px: (metaOf(state.coin).trade > 0 ? metaOf(state.coin).px : px) });
-        if (!(state.livePrice > 0)) { state.livePrice = px; renderAssetHead(); }
-        patchLiveUi();
+        if (!(state.livePrice > 0)) state.livePrice = px;
+        scheduleHead();
       }
     } else if (ch === 'activeAssetCtx') {
       const ctx = d.ctx || d;
@@ -4536,7 +4544,7 @@
         const last = (mid > 0 ? mid : mark);
         dayChange[state.coin] = ((last / prev) - 1) * 100;
       }
-      renderAssetHead();
+      scheduleHead();
     }
   }
 
@@ -4549,8 +4557,37 @@
     return n > 0 ? n : 0;
   }
 
+  let asterBySym = Object.create(null);
+  let binanceBySym = Object.create(null);
+  let mexcBySym = Object.create(null);
+  function rebuildVenueIndex() {
+    const a = Object.create(null), b = Object.create(null), m = Object.create(null);
+    for (let i = 0; i < COINS.length; i++) {
+      const c = COINS[i];
+      if (c.aster && c.aster.symbol) a[String(c.aster.symbol).toUpperCase()] = c;
+      if (c.binance && c.binance.symbol) b[String(c.binance.symbol).toUpperCase()] = c;
+      if (c.mexc && c.mexc.symbol) m[String(c.mexc.symbol).toUpperCase()] = c;
+    }
+    asterBySym = a; binanceBySym = b; mexcBySym = m;
+  }
+  function needBroadMids() {
+    if (mktPicker && mktPicker.open) return true;
+    if (state.view === 'heatmap') return true;
+    if (document.body && document.body.classList.contains('view-heatmap')) return true;
+    return false;
+  }
   function applyMids(mids) {
-    if (!mids) return;
+    if (!mids || document.hidden) return;
+    if (!needBroadMids()) {
+      const c = currentCoin();
+      const px = midForCoin(mids, c);
+      if (px > 0) {
+        const extra = { mid: px };
+        if (!(liveMeta[c.id] && liveMeta[c.id].trade > 0)) extra.px = px;
+        setMeta(c.id, extra);
+      }
+      return;
+    }
     COINS.forEach((c) => {
       const px = midForCoin(mids, c);
       if (px > 0) {
@@ -4560,28 +4597,39 @@
       }
     });
   }
+  function ingestMarkArray(rows, bySym) {
+    if (!rows || document.hidden) return;
+    const broad = needBroadMids();
+    const wantId = state.coin;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row || !row.s) continue;
+      const coin = bySym[String(row.s).toUpperCase()];
+      if (!coin) continue;
+      if (!broad && coin.id !== wantId) continue;
+      const px = parseFloat(row.p);
+      if (!(px > 0)) continue;
+      const extra = { mark: px };
+      const fund = parseFloat(row.r);
+      const indexPx = parseFloat(row.i || row.indexPrice);
+      const nft = parseFloat(row.T || row.nextFundingTime);
+      if (isFinite(fund)) extra.funding = fund;
+      if (indexPx > 0) extra.index = indexPx;
+      if (nft > 0) extra.nextFunding = nft;
+      setMeta(coin.id, extra);
+      if (!broad) break;
+    }
+    scheduleHead();
+    if (broad) scheduleDecor();
+  }
 
   function handleAsterMessage(msg) {
+    if (document.hidden) return;
     const d = msg.data || msg;
     if (!d) return;
     if (Array.isArray(d)) {
-      d.forEach((row) => {
-        if (!row || !row.s) return;
-        const px = parseFloat(row.p);
-        if (!(px > 0)) return;
-        const coin = COINS.find((c) => c.aster && c.aster.symbol === row.s);
-        if (!coin) return;
-        const extra = {};
-        const fund = parseFloat(row.r);
-        const indexPx = parseFloat(row.i || row.indexPrice);
-        const nft = parseFloat(row.T || row.nextFundingTime);
-        if (isFinite(fund)) extra.funding = fund;
-        if (indexPx > 0) extra.index = indexPx;
-        if (nft > 0) extra.nextFunding = nft;
-        setMeta(coin.id, Object.assign({ mark: px }, extra));
-        if (coin.id === state.coin) renderAssetHead();
-      });
-      if (state.view === 'markets' && !liveRaf) liveRaf = requestAnimationFrame(function () { liveRaf = 0; renderMarkets(); renderLiveSrc(); });
+      ingestMarkArray(d, asterBySym);
+      if (state.view === 'markets' && !document.hidden) scheduleHead();
       return;
     }
     const type = d.e;
@@ -4598,7 +4646,7 @@
       if (nft > 0) extra.nextFunding = nft;
       if (px > 0) extra.mark = px;
       setMeta(state.coin, extra);
-      renderAssetHead();
+      scheduleHead();
     }
     if (type === 'aggTrade') {
       const px = parseFloat(d.p);
@@ -4703,10 +4751,12 @@
   }
   let decorAt = 0, decorTimer = 0;
   function scheduleDecor() {
+    if (document.hidden) return;
     if (decorTimer) return;
-    const wait = Math.max(0, 100 - (Date.now() - decorAt));
+    const wait = Math.max(0, 200 - (Date.now() - decorAt));
     decorTimer = setTimeout(function () {
       decorTimer = 0;
+      if (document.hidden) return;
       decorAt = Date.now();
       renderOverlay();
       renderDrawings();
@@ -4714,10 +4764,31 @@
       patchLiveUi();
     }, wait);
   }
+  let headAt = 0, headTimer = 0;
+  function scheduleHead() {
+    if (document.hidden) return;
+    if (headTimer) return;
+    const wait = Math.max(0, 200 - (Date.now() - headAt));
+    headTimer = setTimeout(function () {
+      headTimer = 0;
+      if (document.hidden) return;
+      headAt = Date.now();
+      renderAssetHead();
+      renderLiveSrc();
+    }, wait);
+  }
+  let tickFlushAt = 0;
   function applyTradeTick(px, src) {
     if (!(px > 0) || !venueOk(src)) return;
     pendingTick = { px: px, src: src, t: Date.now(), coin: state.coin, gen: (typeof currentGen === 'function' ? currentGen() : histGen) };
-    if (!liveRaf) liveRaf = requestAnimationFrame(flushTick);
+    if (document.hidden) return;
+    if (liveRaf) return;
+    const wait = Math.max(0, 100 - (Date.now() - tickFlushAt));
+    liveRaf = setTimeout(function () {
+      liveRaf = 0;
+      tickFlushAt = Date.now();
+      requestAnimationFrame(flushTick);
+    }, wait);
   }
   function applyPriceTick(px, extra) {
     /* legacy: treat as trade only when no separate mark path is used */
@@ -4773,12 +4844,13 @@
         series.update(bar);
       }
     }
-    tickBook();
-    renderAssetHead();
-    renderLiveSrc();
+    if ((book.positions && book.positions.length) || (book.pending && book.pending.length)) tickBook();
+    scheduleHead();
     scheduleDecor();
-    if (!$('orderSheet').hidden || isDesktop()) {
-      if ($('orderSub')) $('orderSub').textContent = fmtPrice(t.px, true) + ' · ' + platformName() + ' · paper';
+    const sub = $('orderSub');
+    if (sub && (isDesktop() || ($('orderSheet') && !$('orderSheet').hidden))) {
+      const txt = fmtPrice(t.px, true) + ' · ' + platformName() + ' · paper';
+      if (sub.textContent !== txt) sub.textContent = txt;
     }
   }
 
@@ -4824,7 +4896,7 @@
   }
   let obPaintAt = 0, obTimer = 0, lastObKey = '';
   function scheduleOb() {
-    if (!isDesktop()) return;
+    if (!isDesktop() || document.hidden) return;
     if (obTimer) return;
     const wait = Math.max(0, 100 - (Date.now() - obPaintAt));
     obTimer = setTimeout(function () {
@@ -5172,9 +5244,15 @@
     const host = (typeof mcLayer === 'function' ? mcLayer('draw') : $('chartDraw'));
     if (!host) return;
     const w = host.clientWidth, h = host.clientHeight;
-    if (!(w > 0 && h > 0)) { host.innerHTML = ''; return; }
+    if (!(w > 0 && h > 0)) { if (host.innerHTML) host.innerHTML = ''; return; }
+    const draws = coinDraws();
+    const maybeHolders = !!(window.TDHolders && typeof TDHolders.chartItems === 'function');
+    if (!draws.length && !measure && !maybeHolders) {
+      if (host.innerHTML) host.innerHTML = '';
+      return;
+    }
     let svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">';
-    coinDraws().forEach((d) => {
+    draws.forEach((d) => {
       const col = d.color || '#3b8aff';
       const thick = selectedDraw === d.id ? 2.4 : 1.4;
       if (d.type === 'hline') {
@@ -5776,7 +5854,22 @@
     }, { passive: true });
     window.addEventListener('blur', function () { onCancel({}); });
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden) onCancel({});
+      if (document.hidden) {
+        onCancel({});
+        if (liveRaf) { clearTimeout(liveRaf); cancelAnimationFrame(liveRaf); liveRaf = 0; }
+        if (decorTimer) { clearTimeout(decorTimer); decorTimer = 0; }
+        if (headTimer) { clearTimeout(headTimer); headTimer = 0; }
+        if (obTimer) { clearTimeout(obTimer); obTimer = 0; }
+        pendingTick = null;
+        if (window.TDFootprint && typeof TDFootprint.pause === 'function') TDFootprint.pause();
+      } else {
+        if (window.TDFootprint && typeof TDFootprint.resume === 'function') TDFootprint.resume();
+        scheduleHead();
+        scheduleDecor();
+        scheduleOb();
+        if (!wsIsLive()) refreshPrice({ quiet: true });
+        tickSessionClocks();
+      }
     });
     host.addEventListener('pointermove', onHover);
     host.addEventListener('pointerleave', onLeave);
@@ -6836,11 +6929,13 @@
     window.addEventListener('message', onCalcMessage);
     consumeHandoff();
     bindChartUi();
+    rebuildVenueIndex();
     if (isDesktop()) loadChart();
     subscribeLive();
     if (typeof initMultiChart === 'function') initMultiChart();
-    setInterval(() => { refreshDayChange(); }, 30000);
+    setInterval(() => { if (!document.hidden) refreshDayChange(); }, 30000);
     setInterval(() => {
+      if (document.hidden) return;
       if (!wsIsLive()) refreshPrice({ quiet: true });
       renderLiveSrc();
     }, 8000);

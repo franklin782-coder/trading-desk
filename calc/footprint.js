@@ -180,6 +180,7 @@
     return canvas;
   }
 
+  var paused = false;
   function schedulePaint(force) {
     if (!profileOn && !footprintOn) {
       if (canvas) {
@@ -188,25 +189,34 @@
       }
       return;
     }
+    if ((paused || (typeof document !== 'undefined' && document.hidden)) && !force) return;
     if (paintDue && !force) return;
     paintDue = true;
-    var wait = force ? 0 : Math.max(0, 90 - (Date.now() - lastPaint));
+    var minGap = footprintOn ? 250 : 500;
+    var wait = force ? 0 : Math.max(0, minGap - (Date.now() - lastPaint));
     setTimeout(function () {
       paintDue = false;
+      if (paused || (typeof document !== 'undefined' && document.hidden)) return;
       requestAnimationFrame(paintNow);
     }, wait);
   }
 
   function levelsInView(sess, lo, hi) {
     var out = [];
-    var tick = sess.tick;
-    var p = bucket(lo, tick);
-    var end = bucket(hi, tick);
-    if (end < p) { var tmp = p; p = end; end = tmp; }
-    for (; p <= end + tick * 0.5; p = bucket(p + tick, tick)) {
-      var b = sess.buy.get(p) || 0, s = sess.sell.get(p) || 0;
-      if (b || s) out.push({ p: p, b: b, s: s, t: b + s });
-    }
+    var pad = sess.tick || 0;
+    var a = Math.min(lo, hi) - pad, b = Math.max(lo, hi) + pad;
+    var seen = new Set();
+    sess.buy.forEach(function (v, p) {
+      if (p < a || p > b) return;
+      var s = sess.sell.get(p) || 0;
+      seen.add(p);
+      out.push({ p: p, b: v, s: s, t: v + s });
+    });
+    sess.sell.forEach(function (v, p) {
+      if (p < a || p > b || seen.has(p)) return;
+      var bv = sess.buy.get(p) || 0;
+      out.push({ p: p, b: bv, s: v, t: bv + v });
+    });
     return out;
   }
 
@@ -230,7 +240,9 @@
     return { poc: poc, lo: lo, hi: hi, total: total };
   }
 
+  var lastPaintKey = '';
   function paintNow() {
+    if (paused || (typeof document !== 'undefined' && document.hidden)) return;
     lastPaint = Date.now();
     var host = opts.getHost && opts.getHost();
     var chart = opts.getChart && opts.getChart();
@@ -239,6 +251,19 @@
     if (!cv || !host) return;
     var w = host.clientWidth, h = host.clientHeight;
     if (!(w > 0 && h > 0)) return;
+    if (!profileOn && !footprintOn) return;
+    if (!cur || !chart || !series) return;
+
+    var pTop = series.coordinateToPrice(0);
+    var pBot = series.coordinateToPrice(h);
+    if (pTop == null || pBot == null) return;
+    var hi = Math.max(pTop, pBot), lo = Math.min(pTop, pBot);
+    if (!(hi > lo)) return;
+
+    var paintKey = cur.buy.size + '|' + cur.sell.size + '|' + cur.max + '|' + lo + '|' + hi + '|' + w + '|' + h + '|' + (profileOn ? 1 : 0) + '|' + (footprintOn ? 1 : 0);
+    if (paintKey === lastPaintKey) return;
+    lastPaintKey = paintKey;
+
     var dpr = Math.min(2, window.devicePixelRatio || 1);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
       cv.width = Math.round(w * dpr);
@@ -249,14 +274,6 @@
     var ctx = cv.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    if (!profileOn && !footprintOn) return;
-    if (!cur || !chart || !series) return;
-
-    var pTop = series.coordinateToPrice(0);
-    var pBot = series.coordinateToPrice(h);
-    if (pTop == null || pBot == null) return;
-    var hi = Math.max(pTop, pBot), lo = Math.min(pTop, pBot);
-    if (!(hi > lo)) return;
 
     var scaleW = 56;
     try { if (chart.priceScale) scaleW = chart.priceScale('right').width() || 56; } catch (e) { /* */ }
@@ -422,6 +439,8 @@
     paint: paint,
     profileOn: function () { return profileOn; },
     footprintOn: function () { return footprintOn; },
-    isActive: function () { return !!(profileOn || footprintOn); }
+    isActive: function () { return !!(profileOn || footprintOn); },
+    pause: function () { paused = true; },
+    resume: function () { paused = false; if (profileOn || footprintOn) schedulePaint(true); }
   };
 })(window);
