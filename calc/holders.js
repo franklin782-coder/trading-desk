@@ -186,9 +186,15 @@
   }
   async function refreshWallets() {
     await Promise.all(wallets.map(function (w) { return refreshWallet(w).catch(function () {}); }));
-    if (opts.onChartChange) opts.onChartChange();
+    if (visible && opts.onChartChange) opts.onChartChange();
   }
 
+  function closeWalletWs() {
+    if (!ws) return;
+    try { ws.onmessage = null; ws.onopen = null; ws.onclose = null; ws.onerror = null; ws.close(); } catch (e) { /* */ }
+    ws = null;
+    wsUsers = {};
+  }
   function openWalletWs() {
     if (ws) {
       try { ws.close(); } catch (e) { /* */ }
@@ -221,7 +227,7 @@
               list.forEach(function (f) { w.fills.unshift(f); });
               if (w.fills.length > 400) w.fills = w.fills.slice(0, 400);
               if (visible) render();
-              if (opts.onChartChange) opts.onChartChange();
+              if (visible && opts.onChartChange) opts.onChartChange();
             }
           } else if (ch === 'clearinghouseState' && d) {
             /* payload may be the state itself; refresh periodically anyway */
@@ -246,7 +252,7 @@
     saveStore();
     refreshWallet(wallets[wallets.length - 1]).then(function () {
       if (visible) render();
-      if (opts.onChartChange) opts.onChartChange();
+      if (visible && opts.onChartChange) opts.onChartChange();
     });
     openWalletWs();
     if (!silent && opts.toast) opts.toast('Watching ' + shortAddr(addr));
@@ -256,7 +262,7 @@
     wallets = wallets.filter(function (w) { return w.address !== addr; });
     saveStore();
     openWalletWs();
-    if (opts.onChartChange) opts.onChartChange();
+    if (visible && opts.onChartChange) opts.onChartChange();
     render();
   }
 
@@ -522,7 +528,7 @@
     if (tog) tog.addEventListener('change', function () {
       showChart = !!tog.checked;
       saveStore();
-      if (opts.onChartChange) opts.onChartChange();
+      if (visible && opts.onChartChange) opts.onChartChange();
     });
     if (root && !root._holdBound) {
       root._holdBound = true;
@@ -560,6 +566,7 @@
   function stopLoops() {
     Object.keys(timers).forEach(function (k) { clearInterval(timers[k]); });
     timers = {};
+    closeWalletWs();
   }
 
   function chartItems(coin) {
@@ -608,7 +615,7 @@
   function setCoin() {
     if (!visible) return;
     Promise.all([loadLs(), loadWhales(), loadPos(), loadTape()]).then(function () { if (visible) render(); });
-    if (opts.onChartChange) opts.onChartChange();
+    if (visible && opts.onChartChange) opts.onChartChange();
   }
 
   function show() {
@@ -619,8 +626,7 @@
   }
   function hide() {
     visible = false;
-    if (timers.fast) { clearInterval(timers.fast); delete timers.fast; }
-    if (timers.slow) { clearInterval(timers.slow); delete timers.slow; }
+    stopLoops();
   }
 
   function init(o) {

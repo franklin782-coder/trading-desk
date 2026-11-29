@@ -1702,7 +1702,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129q';
+    return (m && m[1]) || '20261129r';
   })();
   const featureWait = {};
   function loadScript(src) {
@@ -1888,15 +1888,19 @@
     if (isMexc()) state.feePct = effectiveFeePct();
     enforceVenueLimits({ flash: false });
     saveCalc();
-    setView('asset');
-    renderAll();
-    if (typeof onMcCoinChange === 'function') onMcCoinChange(id);
-    if (window.TDHolders) TDHolders.setCoin(id);
     if (window.TDFootprint) TDFootprint.setSession(state.platform, id);
-    refreshPrice({ fillEntry: true, quiet: true });
-    if (coin.aster && coin.aster.symbol && state.platform === 'aster') refreshAsterOi(coin.aster.symbol, coin.id).catch(function () {});
-    if (isBinance() && coin.binance && coin.binance.symbol) refreshBinanceStats(coin.binance.symbol, coin.id).catch(function () {});
     loadChart();
+    if (typeof onMcCoinChange === 'function') onMcCoinChange(id);
+    setView('asset');
+    renderAssetHead();
+    renderTf();
+    requestAnimationFrame(function () {
+      renderAll();
+      if (window.TDHolders) TDHolders.setCoin(id);
+      refreshPrice({ fillEntry: true, quiet: true });
+      if (coin.aster && coin.aster.symbol && state.platform === 'aster') refreshAsterOi(coin.aster.symbol, coin.id).catch(function () {});
+      if (isBinance() && coin.binance && coin.binance.symbol) refreshBinanceStats(coin.binance.symbol, coin.id).catch(function () {});
+    });
   }
 
   function setPlatform(id, opts) {
@@ -1912,12 +1916,15 @@
     state.livePrice = null;
     enforceVenueLimits({ flash: true });
     saveCalc();
-    renderAll();
-    refreshPrice({ fillEntry: true, quiet: true });
-    refreshDayChange();
     if (typeof onMcPlatformChange === 'function') onMcPlatformChange(id);
-    subscribeLive();
     if (!(opts && opts.skipChart) && (state.view === 'asset' || isDesktop())) loadChart();
+    else if (!(opts && opts.skipChart)) subscribeLive();
+    renderAssetHead();
+    requestAnimationFrame(function () {
+      renderAll();
+      refreshPrice({ fillEntry: true, quiet: true });
+      refreshDayChange();
+    });
   }
 
   /* ——— paper engine ——— */
@@ -2391,13 +2398,33 @@
     if (plat === 'mexc' && c.mexc && c.mexc.symbol) return 'mx|' + c.mexc.symbol + '|' + tf;
     return 'hl|' + ((c.hl && c.hl.coin) || c.id) + '|' + tf;
   }
-  function putBarCache(key, data) {
+  const pinnedCacheKeys = [];
+  function pinCacheKey(key) {
+    if (!key) return;
+    const i = pinnedCacheKeys.indexOf(key);
+    if (i >= 0) pinnedCacheKeys.splice(i, 1);
+    pinnedCacheKeys.push(key);
+    while (pinnedCacheKeys.length > 24) pinnedCacheKeys.shift();
+  }
+  function putBarCache(key, data, meta) {
     if (!key || !data || !data.length) return;
     if (barCache.has(key)) barCache.delete(key);
-    barCache.set(key, { bars: data.slice(), at: Date.now() });
+    barCache.set(key, {
+      bars: data.slice(),
+      at: Date.now(),
+      coin: meta && meta.coin,
+      plat: meta && meta.plat,
+      tf: meta && meta.tf
+    });
     while (barCache.size > BAR_CACHE_MAX) {
-      const first = barCache.keys().next().value;
-      barCache.delete(first);
+      let evict = null;
+      barCache.forEach(function (_, k) {
+        if (evict) return;
+        if (k === liveChartKey || pinnedCacheKeys.indexOf(k) >= 0) return;
+        evict = k;
+      });
+      if (!evict) break;
+      barCache.delete(evict);
     }
   }
   function getBarCache(key) {
@@ -2425,6 +2452,37 @@
   }
   function isAbortErr(e) {
     return !!(e && (e.name === 'AbortError' || e.code === 20));
+  }
+  let prefetchGen = 0, prefetchAbort = null;
+  function cancelPrefetch() {
+    prefetchGen += 1;
+    if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = 0; }
+    if (prefetchAbort) { try { prefetchAbort.abort(); } catch (e) { /* */ } prefetchAbort = null; }
+  }
+  function chartWantOf(c, plat, tf, gen, key) {
+    return {
+      coin: (c && c.id) || state.coin,
+      plat: plat || state.platform,
+      tf: tf || state.tf,
+      gen: gen,
+      key: key
+    };
+  }
+  function chartMatches(want) {
+    if (!want) return false;
+    const gen = (typeof currentGen === 'function') ? currentGen() : histGen;
+    return want.gen === gen && want.key === liveChartKey && state.coin === want.coin && state.tf === want.tf && state.platform === want.plat;
+  }
+  function resetSeriesFor(c) {
+    if (!chart) return;
+    try { if (series) chart.removeSeries(series); } catch (e) { /* */ }
+    series = chart.addCandlestickSeries(Object.assign({}, candleStyle(), {
+      priceFormat: { type: 'price', precision: marketPriceDecimals(c), minMove: priceMinMove(c) }
+    }));
+    bars = [];
+    tradeMarks = [];
+    const pane = (typeof loadPaneRef === 'function') ? loadPaneRef() : null;
+    if (pane) pane.series = series;
   }
   async function fetchInitialBars(c, tf, signal, plat) {
     c = c || currentCoin();
@@ -2506,6 +2564,8 @@
     return true;
   }
   function paintBars(list, opts) {
+    const want = opts && opts.want;
+    if (want && !chartMatches(want)) return;
     bars = list || [];
     try { series.setData(bars); } catch (e) { /* */ }
     applySeriesPriceFormat();
@@ -2514,27 +2574,32 @@
     if (!opts || opts.fit !== false) showRecentBars();
     if (bars.length && bars[bars.length - 1].close > 0) {
       const close = bars[bars.length - 1].close;
-      state.livePrice = close;
-      setMeta(currentCoin().id, { trade: close, px: close });
+      if (!want || want.coin === state.coin) {
+        state.livePrice = close;
+        setMeta(state.coin, { trade: close, px: close });
+      }
     }
     if (bars.length) {
       chartReady = {
         seq: (chartReady.seq || 0) + 1,
-        coin: state.coin,
-        tf: state.tf,
+        coin: (want && want.coin) || state.coin,
+        tf: (want && want.tf) || state.tf,
         bars: bars.length,
         cached: !!(opts && opts.cached),
         loading: false,
-        t: Date.now()
+        t: Date.now(),
+        last: bars[bars.length - 1].close
       };
     }
   }
   function schedulePrefetch() {
     if (prefetchTimer) clearTimeout(prefetchTimer);
-    prefetchTimer = setTimeout(runPrefetch, 700);
+    const gen = prefetchGen;
+    prefetchTimer = setTimeout(function () { if (gen === prefetchGen) runPrefetch(gen); }, 900);
   }
-  async function runPrefetch() {
+  async function runPrefetch(gen) {
     prefetchTimer = 0;
+    if (gen != null && gen !== prefetchGen) return;
     const plat = state.platform;
     if (plat === 'mexc') return;
     const tf = state.tf;
@@ -2546,31 +2611,35 @@
       const key = barCacheKey(c, t, plat);
       if (seen[key] || getBarCache(key)) return;
       seen[key] = 1;
-      jobs.push({ c: c, tf: t, key: key });
+      jobs.push({ c: c, tf: t, key: key, plat: plat });
     }
     TFS.forEach(function (t) { add(cur, t); });
     let n = 0;
     const favs = isHl()
       ? Array.from(loadHlFavs())
-      : COINS.filter(function (x) { return coinAvailable(x); }).slice(0, 12).map(function (x) { return x.id; });
+      : COINS.filter(function (x) { return coinAvailable(x); }).slice(0, 8).map(function (x) { return x.id; });
     favs.forEach(function (id) {
-      if (id === cur.id || n >= 8) return;
+      if (id === cur.id || n >= 4) return;
       const c = COIN_BY_ID[id];
       if (!c || !coinAvailable(c, plat)) return;
       add(c, tf);
       n += 1;
     });
+    if (prefetchAbort) { try { prefetchAbort.abort(); } catch (e) { /* */ } }
+    prefetchAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const signal = prefetchAbort && prefetchAbort.signal;
+    const myGen = prefetchGen;
     let i = 0;
     async function worker() {
       while (i < jobs.length) {
         const job = jobs[i++];
-        if (state.platform !== plat) return;
+        if (myGen !== prefetchGen || state.platform !== plat) return;
         if (getBarCache(job.key)) continue;
         try {
-          const data = await fetchInitialBars(job.c, job.tf);
-          if (state.platform !== plat) return;
-          if (data && data.length) putBarCache(job.key, data);
-        } catch (e) { /* */ }
+          const data = await fetchInitialBars(job.c, job.tf, signal, job.plat);
+          if (myGen !== prefetchGen || state.platform !== plat) return;
+          if (data && data.length) putBarCache(job.key, data, { coin: job.c.id, plat: job.plat, tf: job.tf });
+        } catch (e) { if (isAbortErr(e)) return; }
       }
     }
     await Promise.all([worker(), worker()]);
@@ -2579,10 +2648,13 @@
     const host = (typeof chartHost === 'function' ? chartHost() : $('chart'));
     if (!host) return;
     const c = currentCoin();
-    if (window.TDFootprint && !(opts && opts.background)) TDFootprint.setSession(state.platform, c && c.id);
+    const plat = state.platform;
+    const tf = state.tf;
+    if (window.TDFootprint && !(opts && opts.background)) TDFootprint.setSession(plat, c && c.id);
     const paneRef = (typeof loadPaneRef === 'function') ? loadPaneRef() : null;
     const background = !!(opts && opts.background);
     stashCurrentBars();
+    cancelPrefetch();
     const gen = (typeof bumpGen === 'function') ? bumpGen(paneRef) : (histGen += 1, histGen);
     const signal = newChartSignal();
     pendingTick = null;
@@ -2590,64 +2662,69 @@
     histEOF = false;
     if (!background) closeLiveWs();
     if (!ensureChart(c)) return;
-    applySeriesPriceFormat();
     hideTradeTip(true);
-    tradeMarks = [];
-    const key = barCacheKey(c, state.tf);
+    const key = barCacheKey(c, tf, plat);
+    const want = chartWantOf(c, plat, tf, gen, key);
+    const switching = liveChartKey !== key;
     const cached = getBarCache(key);
     let usedCache = false;
+    tradeMarks = [];
     chartReady.loading = true;
     chartReady.coin = c.id;
-    chartReady.tf = state.tf;
+    chartReady.tf = tf;
+    chartReady.last = null;
+    chartReady.bars = 0;
     liveChartKey = key;
+    pinCacheKey(key);
     if (cached) {
       usedCache = true;
-      paintBars(cached.bars.slice(), { fit: true, cached: true });
+      applySeriesPriceFormat();
+      paintBars(cached.bars.slice(), { fit: true, cached: true, want: want });
       requestAnimationFrame(function () {
-        if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
+        if (!chartMatches(want)) return;
         sizeChart();
         showRecentBars();
         try { if (chart) chart.priceScale('right').applyOptions({ autoScale: true }); } catch (e) { /* */ }
       });
       if (!background) subscribeLive();
       if (!background) {
-        renderOverlay(); renderDrawings(); renderSessionMarks();
-        refreshTradeMarkers();
         renderLiveSrc();
         renderAssetHead();
       }
+    } else if (switching) {
+      resetSeriesFor(c);
     } else {
       bars = [];
-      try { series.setData([]); } catch (e) { /* */ }
+      try { if (series) series.setData([]); } catch (e) { /* */ }
     }
     try {
       const incoming = usedCache
-        ? await fetchRecentBars(c, state.tf, signal)
-        : await fetchInitialBars(c, state.tf, signal);
-      if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
-      const fresh = normalizeBars(incoming, state.tf);
+        ? await fetchRecentBars(c, tf, signal, plat)
+        : await fetchInitialBars(c, tf, signal, plat);
+      if (!chartMatches(want)) return;
+      const fresh = normalizeBars(incoming, tf);
       let logical = null;
       if (usedCache) {
         try { logical = chart.timeScale().getVisibleLogicalRange(); } catch (e) { /* */ }
       }
-      paintBars(usedCache ? mergeBars(bars, fresh, state.tf) : fresh, { fit: !usedCache });
+      paintBars(usedCache ? mergeBars(bars, fresh, tf) : fresh, { fit: !usedCache, want: want });
       if (usedCache && logical) {
         try { chart.timeScale().setVisibleLogicalRange(logical); } catch (e) { /* */ }
       }
       if (!usedCache) {
         requestAnimationFrame(function () {
-          if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
+          if (!chartMatches(want)) return;
           sizeChart();
           showRecentBars();
           try { if (chart) chart.priceScale('right').applyOptions({ autoScale: true }); } catch (e) { /* */ }
         });
       }
-      putBarCache(key, bars);
+      putBarCache(key, bars, { coin: c.id, plat: plat, tf: tf });
     } catch (e) {
-      if (gen !== histGen || isAbortErr(e)) return;
+      if (!chartMatches(want) || isAbortErr(e)) return;
       if (!usedCache) {
         bars = [];
-        try { series.setData([]); } catch (err) { /* */ }
+        try { if (series) series.setData([]); } catch (err) { /* */ }
         host.insertAdjacentHTML('beforeend', '<div class="chart-empty">' + chartEmptyMsg(c, e) + '</div>');
       }
     }
@@ -4309,9 +4386,17 @@
     stopBinancePoll();
     if (mexcPingTimer) { clearInterval(mexcPingTimer); mexcPingTimer = 0; }
     if (ws) {
-      try { ws.onclose = null; ws.onerror = null; ws.close(); } catch (e) { /* */ }
+      try {
+        ws.onmessage = null;
+        ws.onopen = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+      } catch (e) { /* */ }
       ws = null;
     }
+    wsKey = '';
+    wsCoin = '';
   }
 
   function liveWantKey() {
@@ -4537,10 +4622,17 @@
 
   function applyOfficialBar(bar) {
     if (!bar || !bar.time || !(bar.close > 0) || !series) return;
+    if (liveChartKey && liveChartKey !== barCacheKey(currentCoin(), state.tf, state.platform)) return;
     bar = normalizeBars([bar], state.tf)[0];
     if (!bar) return;
     const last = bars[bars.length - 1];
-    if (last && !pxPlausible(bar.close, last.close) && !pxPlausible(bar.high, last.close) && !pxPlausible(bar.low, last.close)) return;
+    if (last && !pxPlausible(bar.close, last.close) && !pxPlausible(bar.high, last.close) && !pxPlausible(bar.low, last.close)) {
+      if (last.close > 0 && bar.close > 0 && (bar.close > last.close * 4 || bar.close < last.close / 4)) {
+        bars = [bar];
+        try { series.setData(bars); } catch (e) { /* */ }
+      }
+      return;
+    }
     if (!last) {
       bars = [bar];
       series.setData(bars);
@@ -4609,6 +4701,19 @@
       return false;
     }
   }
+  let decorAt = 0, decorTimer = 0;
+  function scheduleDecor() {
+    if (decorTimer) return;
+    const wait = Math.max(0, 100 - (Date.now() - decorAt));
+    decorTimer = setTimeout(function () {
+      decorTimer = 0;
+      decorAt = Date.now();
+      renderOverlay();
+      renderDrawings();
+      if (crosshair) renderCrosshair();
+      patchLiveUi();
+    }, wait);
+  }
   function applyTradeTick(px, src) {
     if (!(px > 0) || !venueOk(src)) return;
     pendingTick = { px: px, src: src, t: Date.now(), coin: state.coin, gen: (typeof currentGen === 'function' ? currentGen() : histGen) };
@@ -4670,14 +4775,11 @@
     }
     tickBook();
     renderAssetHead();
-    renderOverlay();
-    renderDrawings();
     renderLiveSrc();
-    if (crosshair) renderCrosshair();
+    scheduleDecor();
     if (!$('orderSheet').hidden || isDesktop()) {
       if ($('orderSub')) $('orderSub').textContent = fmtPrice(t.px, true) + ' · ' + platformName() + ' · paper';
     }
-    patchLiveUi();
   }
 
   function applyHlTrade(t) {
@@ -6295,6 +6397,7 @@
     chart = pane.chart || null;
     series = pane.series || null;
     bars = pane.bars || [];
+    liveChartKey = pane.liveKey || barCacheKey(COIN_BY_ID[want.coin], want.tf, want.platform);
     state.coin = want.coin;
     state.platform = want.platform;
     state.tf = want.tf;
