@@ -1331,3 +1331,171 @@ input[type=range] { width: 100%; accent-color: #fff; height: 28px; }
   .mkt-picker-scrim { padding: 8px; align-items: stretch; }
   .mkt-picker { width: 100%; max-height: none; height: 100%; border-radius: 8px; }
 }
+
+/* ===== Multi-Chart ===== */
+.chart-topbar { justify-content: space-between; right: 8px; }
+.mc-btn {
+  pointer-events: auto;
+  flex: none;
+  margin-left: auto;
+  width: 26px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 4px;
+  background: transparent; color: #8a8a8a;
+  border: 0; cursor: pointer;
+}
+.mc-btn:hover, .mc-btn[aria-expanded="true"], body.multi-chart .mc-btn {
+  color: #ddd; background: rgba(255,255,255,.08);
+}
+.chart-grid {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  width: 100%; height: 100%;
+  display: grid;
+  min-width: 0; min-height: 0;
+  background: #000;
+}
+.chart-grid.layout-1 {
+  display: block;
+}
+.chart-grid.layout-1 .chart-pane {
+  position: absolute; inset: 0;
+  border: 0 !important;
+  outline: none;
+}
+.chart-pane {
+  position: relative;
+  min-width: 0; min-height: 0;
+  width: auto; height: auto;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid transparent;
+}
+body.multi-chart .chart-grid { gap: 2px; background: #1a1a1a; }
+body.multi-chart .chart-pane { border-color: #111; }
+body.multi-chart .chart-pane.active {
+  border-color: #fff;
+  box-shadow: inset 0 0 0 1px #fff;
+  z-index: 2;
+}
+.pane-head {
+  display: none;
+  position: absolute; top: 0; left: 0; right: 0;
+  z-index: 6;
+  height: 22px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 8px;
+  background: linear-gradient(to bottom, rgba(0,0,0,.72), rgba(0,0,0,0));
+  pointer-events: none;
+}
+body.multi-chart .pane-head { display: flex; }
+.pane-sym {
+  pointer-events: auto;
+  display: inline-flex; align-items: center; gap: 5px;
+  background: transparent; border: 0; color: #fff;
+  font-size: 11px; font-weight: 700; padding: 0;
+  cursor: pointer; max-width: 46%;
+  white-space: nowrap; overflow: hidden;
+}
+.pane-sym:hover { color: #86e8a8; }
+.pane-sym b { font-weight: 800; }
+.pane-sym em {
+  font-style: normal; font-size: 9px; font-weight: 700;
+  color: #8a8a8a; letter-spacing: .04em; text-transform: uppercase;
+}
+.pane-sym .logo, .pane-sym .logo-wrap { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.pane-tf {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 0;
+  margin-left: auto;
+  min-width: 0;
+  overflow-x: auto; overflow-y: hidden;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  scrollbar-width: none;
+}
+.pane-tf::-webkit-scrollbar { display: none; }
+.pane-tf button {
+  height: 18px; flex: 0 0 auto; padding: 0 4px;
+  background: transparent; border: 0; color: #6b6b6b;
+  font-size: 10px; font-weight: 700; border-radius: 3px; cursor: pointer;
+}
+.pane-tf button:hover { color: #ddd; }
+.pane-tf button.on { color: #fff; background: rgba(255,255,255,.08); }
+
+.mc-menu {
+  position: fixed; top: 28px; right: 8px;
+  z-index: 80;
+  width: 280px;
+  max-height: min(80vh, 560px);
+  overflow-x: hidden; overflow-y: auto;
+  background: #111; border: 1px solid #2a2a2a;
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.55);
+  padding: 8px 0 10px;
+  color: #ddd;
+}
+.mc-menu[hidden] { display: none !important; }
+.mc-menu h4 {
+  margin: 0; padding: 6px 12px 6px;
+  font-size: 11px; font-weight: 800; letter-spacing: .04em;
+  text-transform: uppercase; color: #fff;
+}
+.mc-menu h4.sub { margin-top: 8px; border-top: 1px solid #222; padding-top: 10px; }
+.mc-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 3px 10px 3px 12px;
+  min-height: 28px;
+}
+.mc-row .n {
+  width: 14px; flex: none;
+  font-size: 11px; font-weight: 700; color: #8a8a8a;
+}
+.mc-icons { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.mc-icon {
+  width: 28px; height: 22px; padding: 2px;
+  background: #1a1a1a; border: 1px solid #2a2a2a;
+  border-radius: 3px; cursor: pointer; color: #888;
+}
+.mc-icon:hover { border-color: #666; color: #ddd; }
+.mc-icon.on { border-color: #fff; color: #fff; background: #222; }
+.mc-icon-grid {
+  display: grid; width: 100%; height: 100%;
+  gap: 1px; background: transparent;
+}
+.mc-icon-grid i {
+  display: block; background: currentColor; opacity: .85;
+  border-radius: 0.5px;
+}
+.mc-sync-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 12px; font-size: 13px; color: #ddd;
+}
+.mc-tog {
+  position: relative;
+  width: 34px; height: 18px; flex: none;
+  border: 0; border-radius: 999px;
+  background: #333; cursor: pointer; padding: 0;
+}
+.mc-tog i {
+  position: absolute; top: 2px; left: 2px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #888;
+  transition: left .12s ease, background .12s ease;
+}
+.mc-tog.on { background: #3b82f6; }
+.mc-tog.on i { left: 18px; background: #fff; }
+
+body.multi-chart .chart-topbar .tf-row { display: none; }
+body.multi-chart .chart-tools { top: 26px; }
+@media (max-width: 720px) {
+  .mc-menu { right: 4px; left: 4px; width: auto; }
+}
+body.multi-chart .chart-pane .chart,
+body.multi-chart .chart-pane .sess-marks,
+body.multi-chart .chart-pane .chart-overlay,
+body.multi-chart .chart-pane .chart-draw,
+body.multi-chart .chart-pane .trade-tip {
+  top: 22px;
+}
+body.multi-chart .chart-pane .trade-tip { pointer-events: none; }

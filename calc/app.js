@@ -601,7 +601,7 @@
     return xAtTime(best);
   }
   function renderSessionMarks() {
-    const layer = $('sessMarks');
+    const layer = (typeof mcLayer === 'function' ? mcLayer('sess') : $('sessMarks'));
     if (!layer) return;
     if (!chart || !sessMarksAllowed() || !showsNyseSession()) { layer.innerHTML = ''; return; }
     let from, to;
@@ -1708,6 +1708,7 @@
     saveCalc();
     setView('asset');
     renderAll();
+    if (typeof onMcCoinChange === 'function') onMcCoinChange(id);
     refreshPrice({ fillEntry: true, quiet: true });
     if (coin.aster && coin.aster.symbol && state.platform === 'aster') refreshAsterOi(coin.aster.symbol, coin.id).catch(function () {});
     if (isBinance() && coin.binance && coin.binance.symbol) refreshBinanceStats(coin.binance.symbol, coin.id).catch(function () {});
@@ -1730,6 +1731,7 @@
     renderAll();
     refreshPrice({ fillEntry: true, quiet: true });
     refreshDayChange();
+    if (typeof onMcPlatformChange === 'function') onMcPlatformChange(id);
     subscribeLive();
     if (state.view === 'asset' || isDesktop()) loadChart();
   }
@@ -1986,7 +1988,16 @@
     };
   }
   function sizeChart() {
-    if (chart && $('chart')) chart.applyOptions({ width: $('chart').clientWidth, height: $('chart').clientHeight });
+    function sizeOne(ch, host) {
+      if (ch && host && host.clientWidth > 0 && host.clientHeight > 0) {
+        try { ch.applyOptions({ width: host.clientWidth, height: host.clientHeight }); } catch (e) { /* */ }
+      }
+    }
+    if (typeof isMulti === 'function' && isMulti() && mcRuntime && mcRuntime.length) {
+      mcRuntime.forEach(function (p) { sizeOne(p.chart, p.host); });
+      return;
+    }
+    sizeOne(chart, $('chart'));
   }
   function bindChartResize() {
     const el = $('chartWrap') || $('chart');
@@ -2133,14 +2144,14 @@
     const end = Date.now();
     const start = end - Math.max((TF_MS[tf] || 60e3) * 240, 30 * 60e3);
     let recent = [];
-    const gen = histGen;
+    const gen = (typeof currentGen === 'function') ? currentGen() : histGen;
     const signal = chartAbort && chartAbort.signal;
     try {
       if (useBinanceChart(c)) recent = await fetchBinanceKlines(c.binance.symbol, tf, end, 500, signal);
       else if (useAsterChart(c)) recent = await fetchAsterKlines(c.aster.symbol, tf, end, 500, signal);
       else recent = await fetchHlKlines(c.hl && c.hl.coin, tf, start, end, signal);
     } catch (e) { return; }
-    if (gen !== histGen) return;
+    if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
     recent = normalizeBars(recent, tf);
     if (!recent.length) return;
     let logical = null;
@@ -2205,6 +2216,12 @@
     if (bars && bars.length && liveChartKey) putBarCache(liveChartKey, bars);
   }
   function newChartSignal() {
+    const pane = (typeof loadPaneRef === 'function') ? loadPaneRef() : null;
+    if (pane) {
+      if (pane.abort) try { pane.abort.abort(); } catch (e) { /* */ }
+      pane.abort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      return pane.abort && pane.abort.signal;
+    }
     if (chartAbort) try { chartAbort.abort(); } catch (e) { /* */ }
     chartAbort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     return chartAbort && chartAbort.signal;
@@ -2212,30 +2229,32 @@
   function isAbortErr(e) {
     return !!(e && (e.name === 'AbortError' || e.code === 20));
   }
-  async function fetchInitialBars(c, tf, signal) {
+  async function fetchInitialBars(c, tf, signal, plat) {
     c = c || currentCoin();
     tf = tf || state.tf;
+    plat = plat || state.platform;
     const end = Date.now();
     const limit = TF_INIT_BARS;
     const start = end - (TF_MS[tf] || 60e3) * limit;
-    if (state.platform === 'binance' && c.binance && c.binance.symbol)
+    if (plat === 'binance' && c.binance && c.binance.symbol)
       return fetchBinanceKlines(c.binance.symbol, tf, end, limit, signal);
-    if (state.platform === 'aster' && c.aster && c.aster.symbol)
+    if (plat === 'aster' && c.aster && c.aster.symbol)
       return fetchAsterKlines(c.aster.symbol, tf, end, Math.min(limit, ASTER_KLINE_LIMIT), signal);
-    if (state.platform === 'mexc') throw new Error('mexc-cors');
+    if (plat === 'mexc') throw new Error('mexc-cors');
     return fetchHlKlines(c.hl && c.hl.coin, tf, start, end, signal);
   }
-  async function fetchRecentBars(c, tf, signal) {
+  async function fetchRecentBars(c, tf, signal, plat) {
     c = c || currentCoin();
     tf = tf || state.tf;
+    plat = plat || state.platform;
     const end = Date.now();
     const limit = 300;
     const start = end - (TF_MS[tf] || 60e3) * limit;
-    if (state.platform === 'binance' && c.binance && c.binance.symbol)
+    if (plat === 'binance' && c.binance && c.binance.symbol)
       return fetchBinanceKlines(c.binance.symbol, tf, end, limit, signal);
-    if (state.platform === 'aster' && c.aster && c.aster.symbol)
+    if (plat === 'aster' && c.aster && c.aster.symbol)
       return fetchAsterKlines(c.aster.symbol, tf, end, Math.min(limit, ASTER_KLINE_LIMIT), signal);
-    if (state.platform === 'mexc') return [];
+    if (plat === 'mexc') return [];
     return fetchHlKlines(c.hl && c.hl.coin, tf, start, end, signal);
   }
   function mergeBars(existing, incoming, tf) {
@@ -2257,7 +2276,7 @@
     return normalizeBars(Array.from(map.values()), tf);
   }
   function ensureChart(c) {
-    const host = $('chart');
+    const host = (typeof chartHost === 'function' ? chartHost() : $('chart'));
     if (!host) return false;
     if (!window.LightweightCharts) {
       host.innerHTML = '<div style="padding:20px;color:#8a8a8a">Chart library failed to load.</div>';
@@ -2273,13 +2292,20 @@
     series = chart.addCandlestickSeries(Object.assign({}, candleStyle(), { priceFormat: { type: 'price', precision: marketPriceDecimals(c), minMove: priceMinMove(c) } }));
     bindChartResize();
     sizeChart();
-    chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
-      renderOverlay(); renderDrawings(); renderSessionMarks();
-      placeTradeTip();
-      maybeLoadOlder(range);
-    });
-    chart.subscribeCrosshairMove(function (param) { onTradeTipCrosshair(param); });
-    chartRangeBound = true;
+    const pane = (typeof loadPaneRef === 'function') ? loadPaneRef() : null;
+    if (pane && typeof bindPaneChartEvents === 'function') {
+      pane.chart = chart;
+      pane.series = series;
+      bindPaneChartEvents(pane);
+    } else {
+      chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
+        renderOverlay(); renderDrawings(); renderSessionMarks();
+        placeTradeTip();
+        maybeLoadOlder(range);
+      });
+      chart.subscribeCrosshairMove(function (param) { onTradeTipCrosshair(param); });
+      chartRangeBound = true;
+    }
     return true;
   }
   function paintBars(list, opts) {
@@ -2352,18 +2378,19 @@
     }
     await Promise.all([worker(), worker()]);
   }
-  async function loadChart() {
-    const host = $('chart');
+  async function loadChart(opts) {
+    const host = (typeof chartHost === 'function' ? chartHost() : $('chart'));
     if (!host) return;
     const c = currentCoin();
+    const paneRef = (typeof loadPaneRef === 'function') ? loadPaneRef() : null;
+    const background = !!(opts && opts.background);
     stashCurrentBars();
-    histGen += 1;
-    const gen = histGen;
+    const gen = (typeof bumpGen === 'function') ? bumpGen(paneRef) : (histGen += 1, histGen);
     const signal = newChartSignal();
     pendingTick = null;
     histLoading = false;
     histEOF = false;
-    closeLiveWs();
+    if (!background) closeLiveWs();
     if (!ensureChart(c)) return;
     applySeriesPriceFormat();
     hideTradeTip(true);
@@ -2379,7 +2406,7 @@
       usedCache = true;
       paintBars(cached.bars.slice(), { fit: true, cached: true });
       requestAnimationFrame(function () {
-        if (gen !== histGen) return;
+        if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
         sizeChart();
         showRecentBars();
         try { if (chart) chart.priceScale('right').applyOptions({ autoScale: true }); } catch (e) { /* */ }
@@ -2397,7 +2424,7 @@
       const incoming = usedCache
         ? await fetchRecentBars(c, state.tf, signal)
         : await fetchInitialBars(c, state.tf, signal);
-      if (gen !== histGen) return;
+      if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
       const fresh = normalizeBars(incoming, state.tf);
       let logical = null;
       if (usedCache) {
@@ -2409,7 +2436,7 @@
       }
       if (!usedCache) {
         requestAnimationFrame(function () {
-          if (gen !== histGen) return;
+          if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
           sizeChart();
           showRecentBars();
           try { if (chart) chart.priceScale('right').applyOptions({ autoScale: true }); } catch (e) { /* */ }
@@ -2424,15 +2451,25 @@
         host.insertAdjacentHTML('beforeend', '<div class="chart-empty">' + chartEmptyMsg(c, e) + '</div>');
       }
     }
-    if (gen !== histGen) return;
-    subscribeLive();
+    if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
+    if (typeof saveGlobalsToPane === 'function' && typeof isMulti === 'function' && isMulti()) {
+      const ap = (typeof loadCtx !== 'undefined' && loadCtx && loadCtx.pane) || (typeof activePane === 'function' && activePane());
+      if (ap) saveGlobalsToPane(ap);
+    }
+    if (!background) {
+      subscribeLive();
+      if (typeof subscribeMcExtras === 'function') subscribeMcExtras();
+    }
     renderOverlay();
     renderDrawings();
     renderSessionMarks();
     refreshTradeMarkers();
     renderLiveSrc();
     renderAssetHead();
-    schedulePrefetch();
+    if (!background) schedulePrefetch();
+    if (typeof isMulti === 'function' && isMulti() && typeof mcRuntime !== 'undefined') {
+      mcRuntime.forEach(function (p) { if (typeof renderPaneDecor === 'function') renderPaneDecor(p); });
+    }
   }
   async function fetchCandlePages(tf, wantStartMs, endMs, fetchPage) {
     let end = endMs || Date.now();
@@ -2461,13 +2498,14 @@
     const tf = state.tf;
     const c = currentCoin();
     let more = [];
-    const signal = chartAbort && chartAbort.signal;
+    const paneSig = (typeof loadPaneRef === 'function' && loadPaneRef() && loadPaneRef().abort);
+    const signal = (paneSig && paneSig.signal) || (chartAbort && chartAbort.signal);
     try {
       if (useBinanceChart(c)) more = await fetchBinanceKlines(c.binance.symbol, tf, endMs, 1500, signal);
       else if (useAsterChart(c)) more = await fetchAsterKlines(c.aster.symbol, tf, endMs, ASTER_KLINE_LIMIT, signal);
       else more = await fetchHlKlines(c.hl && c.hl.coin, tf, endMs - (TF_MS[tf] || 60e3) * HL_CANDLE_CAP, endMs, signal);
     } catch (e) { more = isAbortErr(e) ? null : []; }
-    if (gen !== histGen) { histLoading = false; return; }
+    if (gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) { histLoading = false; return; }
     if (!more) { histLoading = false; return; }
     more = normalizeBars(more, tf).filter((b) => b.time < oldest);
     if (!more.length) { histEOF = true; histLoading = false; return; }
@@ -2686,7 +2724,7 @@
   }
 
   function renderOverlay() {
-    const el = $('chartOverlay');
+    const el = (typeof mcLayer === 'function' ? mcLayer('overlay') : $('chartOverlay'));
     if (!el) return;
     const lines = state.chartLines || {};
     const list = (book.positions || []).filter((p) => p.coin === state.coin);
@@ -2723,6 +2761,7 @@
         '<button type="button" class="tv-x" data-cancel="' + o.id + '" aria-label="Cancel order">×</button></div></div>';
     });
     el.innerHTML = html;
+    if (!mcDecorLock && typeof paintOtherPaneDecor === 'function') paintOtherPaneDecor();
   }
 
   function movePending(id, price) {
@@ -3606,6 +3645,7 @@
       state.tf = b.getAttribute('data-tf');
       saveUi();
       renderTf();
+      if (typeof onMcTfChange === 'function') onMcTfChange(state.tf);
       loadChart();
     });
 
@@ -4118,6 +4158,8 @@
         subs.forEach((subscription) => {
           try { ws.send(JSON.stringify({ method: 'subscribe', subscription: subscription })); } catch (e) { /* */ }
         });
+        mcExtraSubs = [];
+        if (typeof subscribeMcExtras === 'function') subscribeMcExtras();
       };
       ws.onmessage = function (ev) {
         try { handleHlMessage(JSON.parse(ev.data), coin); } catch (e) { /* */ }
@@ -4151,14 +4193,22 @@
     const ch = msg.channel || msg.type;
     const d = msg.data;
     if (!d) return;
-    if (coin && !sameHlCoin(coin) && ch !== 'allMids') return;
     if (ch === 'candle') {
-      const bar = parseBar(d, state.tf);
+      const msgCoin = d.s || d.coin || coin;
+      const interval = d.i || d.interval || state.tf;
+      const bar = parseBar(d, interval);
       if (bar) {
-        applyOfficialBar(bar);
-        applyTradeTick(bar.close, 'hl');
+        const forActive = (!msgCoin || sameHlCoin(msgCoin)) && interval === state.tf;
+        if (forActive) {
+          applyOfficialBar(bar);
+          applyTradeTick(bar.close, 'hl');
+        }
+        if (typeof routeCandleToPanes === 'function') routeCandleToPanes(bar, msgCoin, interval, 'hyperliquid');
       }
-    } else if (ch === 'trades') {
+      return;
+    }
+    if (coin && !sameHlCoin(coin) && ch !== 'allMids') return;
+    if (ch === 'trades') {
       const list = Array.isArray(d) ? d : [d];
       list.forEach((t) => applyHlTrade(t));
     } else if (ch === 'l2Book') {
@@ -4354,7 +4404,7 @@
   }
   function applyTradeTick(px, src) {
     if (!(px > 0) || !venueOk(src)) return;
-    pendingTick = { px: px, src: src, t: Date.now(), coin: state.coin, gen: histGen };
+    pendingTick = { px: px, src: src, t: Date.now(), coin: state.coin, gen: (typeof currentGen === 'function' ? currentGen() : histGen) };
     if (!liveRaf) liveRaf = requestAnimationFrame(flushTick);
   }
   function applyPriceTick(px, extra) {
@@ -4372,7 +4422,7 @@
     pendingTick = null;
     if (!venueOk(t.src)) return;
     if (t.coin && t.coin !== state.coin) return;
-    if (t.gen != null && t.gen !== histGen) return;
+    if (t.gen != null && t.gen !== ((typeof currentGen === 'function') ? currentGen() : histGen)) return;
     const last0 = bars[bars.length - 1];
     if (last0 && !pxPlausible(t.px, last0.close)) return;
     lastTickAt = t.t;
@@ -4722,7 +4772,7 @@
   }
 
   function renderDrawings() {
-    const host = $('chartDraw');
+    const host = (typeof mcLayer === 'function' ? mcLayer('draw') : $('chartDraw'));
     if (!host) return;
     const w = host.clientWidth, h = host.clientHeight;
     if (!(w > 0 && h > 0)) { host.innerHTML = ''; return; }
@@ -5411,6 +5461,882 @@
     if (!attach()) window.addEventListener('td-sync-ready', attach, { once: true });
   }
 
+
+  /* ——— Multi-Chart ——— */
+  const MC_KEY = 'td-multi-chart-v1';
+  function mcCell(row, col, rowSpan, colSpan) {
+    return { row: row, col: col, rowSpan: rowSpan || 1, colSpan: colSpan || 1 };
+  }
+  function mcGrid(rows, cols) {
+    const cells = [];
+    for (let r = 1; r <= rows; r++) for (let c = 1; c <= cols; c++) cells.push(mcCell(r, c));
+    const col = Array(cols).fill('1fr').join(' ');
+    const row = Array(rows).fill('1fr').join(' ');
+    return { cols: col, rows: row, cells: cells };
+  }
+  const MC_LAYOUTS = [
+    { id: '1', n: 1, group: 1, cols: '1fr', rows: '1fr', cells: [mcCell(1, 1)] },
+    { id: '2v', n: 2, group: 2, cols: '1fr 1fr', rows: '1fr', cells: [mcCell(1, 1), mcCell(1, 2)] },
+    { id: '2h', n: 2, group: 2, cols: '1fr', rows: '1fr 1fr', cells: [mcCell(1, 1), mcCell(2, 1)] },
+    { id: '3v', n: 3, group: 3, cols: '1fr 1fr 1fr', rows: '1fr', cells: [mcCell(1, 1), mcCell(1, 2), mcCell(1, 3)] },
+    { id: '3h', n: 3, group: 3, cols: '1fr', rows: '1fr 1fr 1fr', cells: [mcCell(1, 1), mcCell(2, 1), mcCell(3, 1)] },
+    { id: '3l', n: 3, group: 3, cols: '1.15fr 0.85fr', rows: '1fr 1fr', cells: [mcCell(1, 1, 2, 1), mcCell(1, 2), mcCell(2, 2)] },
+    { id: '3r', n: 3, group: 3, cols: '0.85fr 1.15fr', rows: '1fr 1fr', cells: [mcCell(1, 1), mcCell(2, 1), mcCell(1, 2, 2, 1)] },
+    { id: '3t', n: 3, group: 3, cols: '1fr 1fr', rows: '1.1fr 0.9fr', cells: [mcCell(1, 1, 1, 2), mcCell(2, 1), mcCell(2, 2)] },
+    { id: '3b', n: 3, group: 3, cols: '1fr 1fr', rows: '0.9fr 1.1fr', cells: [mcCell(1, 1), mcCell(1, 2), mcCell(2, 1, 1, 2)] },
+    { id: '4q', n: 4, group: 4, cols: '1fr 1fr', rows: '1fr 1fr', cells: [mcCell(1, 1), mcCell(1, 2), mcCell(2, 1), mcCell(2, 2)] },
+    { id: '4l3', n: 4, group: 4, cols: '1.25fr 0.75fr', rows: '1fr 1fr 1fr', cells: [mcCell(1, 1, 3, 1), mcCell(1, 2), mcCell(2, 2), mcCell(3, 2)] },
+    { id: '4r3', n: 4, group: 4, cols: '0.75fr 1.25fr', rows: '1fr 1fr 1fr', cells: [mcCell(1, 1), mcCell(2, 1), mcCell(3, 1), mcCell(1, 2, 3, 1)] },
+    { id: '4t3', n: 4, group: 4, cols: '1fr 1fr 1fr', rows: '1.15fr 0.85fr', cells: [mcCell(1, 1, 1, 3), mcCell(2, 1), mcCell(2, 2), mcCell(2, 3)] },
+    { id: '4col', n: 4, group: 4, cols: '1fr 1fr 1fr 1fr', rows: '1fr', cells: [mcCell(1, 1), mcCell(1, 2), mcCell(1, 3), mcCell(1, 4)] },
+    { id: '5l4', n: 5, group: 5, cols: '1.15fr 0.85fr 0.85fr', rows: '1fr 1fr', cells: [mcCell(1, 1, 2, 1), mcCell(1, 2), mcCell(1, 3), mcCell(2, 2), mcCell(2, 3)] },
+    { id: '5r4', n: 5, group: 5, cols: '0.85fr 0.85fr 1.15fr', rows: '1fr 1fr', cells: [mcCell(1, 1), mcCell(1, 2), mcCell(2, 1), mcCell(2, 2), mcCell(1, 3, 2, 1)] },
+    { id: '5t4', n: 5, group: 5, cols: '1fr 1fr 1fr 1fr', rows: '1.15fr 0.85fr', cells: [mcCell(1, 1, 1, 4), mcCell(2, 1), mcCell(2, 2), mcCell(2, 3), mcCell(2, 4)] },
+    { id: '6x', n: 6, group: 6, cols: '1fr 1fr 1fr', rows: '1fr 1fr', cells: mcGrid(2, 3).cells },
+    { id: '6y', n: 6, group: 6, cols: '1fr 1fr', rows: '1fr 1fr 1fr', cells: mcGrid(3, 2).cells },
+    { id: '7l6', n: 7, group: 7, cols: '1.1fr 0.8fr 0.8fr 0.8fr', rows: '1fr 1fr', cells: [mcCell(1, 1, 2, 1), mcCell(1, 2), mcCell(1, 3), mcCell(1, 4), mcCell(2, 2), mcCell(2, 3), mcCell(2, 4)] },
+    { id: '8x', n: 8, group: 8, cols: '1fr 1fr 1fr 1fr', rows: '1fr 1fr', cells: mcGrid(2, 4).cells },
+    { id: '8y', n: 8, group: 8, cols: '1fr 1fr', rows: '1fr 1fr 1fr 1fr', cells: mcGrid(4, 2).cells }
+  ];
+  const MC_LAYOUT_BY_ID = {};
+  MC_LAYOUTS.forEach(function (L) { MC_LAYOUT_BY_ID[L.id] = L; });
+
+  let mc = {
+    layout: '1',
+    active: 0,
+    panes: [{ coin: 'BTC', platform: 'aster', tf: '1m' }],
+    sync: { symbol: false, interval: false, crosshair: true, time: false, dateRange: false }
+  };
+  let mcRuntime = [];
+  let loadCtx = null;
+  let mcSyncing = false;
+  let mcPollTimer = 0;
+  let mcExtraSubs = [];
+  let mcReady = false;
+
+  function isMulti() { return mc.layout !== '1' && (mcRuntime.length > 1 || mc.panes.length > 1); }
+  let decorPane = null;
+  let mcDecorLock = false;
+  function mcLayer(which) {
+    const p = decorPane || (isMulti() && typeof activePane === 'function' && activePane());
+    if (p) {
+      if (which === 'overlay' && p.overlay) return p.overlay;
+      if (which === 'draw' && p.draw) return p.draw;
+      if (which === 'sess' && p.sess) return p.sess;
+    }
+    if (which === 'overlay') return $('chartOverlay');
+    if (which === 'draw') return $('chartDraw');
+    if (which === 'sess') return $('sessMarks');
+    return $(which);
+  }
+  function paintOtherPaneDecor() {
+    if (mcDecorLock || !isMulti() || !mcRuntime.length) return;
+    mcDecorLock = true;
+    const snap = { chart: chart, series: series, bars: bars, coin: state.coin, plat: state.platform, tf: state.tf };
+    mcRuntime.forEach(function (p) {
+      if (p.i === mc.active || !p.chart || !p.series) return;
+      decorPane = p;
+      chart = p.chart; series = p.series; bars = p.bars || [];
+      state.coin = p.coin; state.platform = p.platform; state.tf = p.tf;
+      try { renderOverlay(); renderDrawings(); if (typeof renderPaneDecor === 'function') renderPaneDecor(p); } catch (e) { /* */ }
+    });
+    decorPane = null;
+    chart = snap.chart; series = snap.series; bars = snap.bars;
+    state.coin = snap.coin; state.platform = snap.plat; state.tf = snap.tf;
+    mcDecorLock = false;
+  }
+  function mcLayout() { return MC_LAYOUT_BY_ID[mc.layout] || MC_LAYOUT_BY_ID['1']; }
+  function activePane() { return mcRuntime[mc.active] || mcRuntime[0] || null; }
+
+  function saveMc() {
+    try {
+      const panes = (mcRuntime.length ? mcRuntime : mc.panes).map(function (p) {
+        return { coin: p.coin, platform: p.platform, tf: p.tf };
+      });
+      if (mcRuntime[mc.active]) {
+        panes[mc.active] = { coin: state.coin, platform: state.platform, tf: state.tf };
+      }
+      localStorage.setItem(MC_KEY, JSON.stringify({
+        layout: mc.layout, active: mc.active, panes: panes, sync: mc.sync
+      }));
+    } catch (e) { /* */ }
+  }
+  function loadMc() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(MC_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return;
+      if (MC_LAYOUT_BY_ID[raw.layout]) mc.layout = raw.layout;
+      if (Array.isArray(raw.panes) && raw.panes.length) {
+        mc.panes = raw.panes.map(function (p) {
+          return {
+            coin: (p && COIN_BY_ID[p.coin]) ? p.coin : state.coin,
+            platform: (p && PLATFORMS.indexOf(p.platform) >= 0) ? p.platform : state.platform,
+            tf: (p && TFS.indexOf(p.tf) >= 0) ? p.tf : state.tf
+          };
+        });
+      }
+      if (raw.sync && typeof raw.sync === 'object') {
+        mc.sync.symbol = !!raw.sync.symbol;
+        mc.sync.interval = !!raw.sync.interval;
+        mc.sync.crosshair = raw.sync.crosshair !== false;
+        mc.sync.time = !!raw.sync.time;
+        mc.sync.dateRange = !!raw.sync.dateRange;
+      }
+      const n = (MC_LAYOUT_BY_ID[mc.layout] || {}).n || 1;
+      if (mc.panes.length < n) mc.panes = fillMcPanes(mc.panes, n);
+      if (mc.panes.length > n) mc.panes = mc.panes.slice(0, n);
+      mc.active = Math.max(0, Math.min(n - 1, +raw.active || 0));
+    } catch (e) { /* */ }
+  }
+
+  function fillMcPanes(existing, n) {
+    const out = (existing || []).slice();
+    const used = {};
+    out.forEach(function (p) { if (p && p.coin) used[p.coin] = 1; });
+    const prefer = ['BTC', 'SKHYNIX', 'QQQ', 'BRENTOIL', 'ETH', 'HYPE', 'SOL', 'NVDA', 'AMD', 'TSLA', 'SP500', 'SMH'];
+    const pool = prefer.concat(COINS.map(function (c) { return c.id; }));
+    const plat = state.platform;
+    let i = 0;
+    while (out.length < n && i < pool.length * 2) {
+      const id = pool[i % pool.length];
+      i += 1;
+      const c = COIN_BY_ID[id];
+      if (!c || used[id]) continue;
+      if (!coinAvailable(c, plat) && !(c.hl && plat === 'hyperliquid')) {
+        if (!coinAvailable(c)) continue;
+        const usePlat = c.hl ? 'hyperliquid' : (c.aster ? 'aster' : (c.binance ? 'binance' : plat));
+        if (!coinAvailable(c, usePlat)) continue;
+        used[id] = 1;
+        out.push({ coin: id, platform: usePlat, tf: state.tf || '1m' });
+        continue;
+      }
+      if (!coinAvailable(c, plat)) continue;
+      used[id] = 1;
+      out.push({ coin: id, platform: plat, tf: state.tf || '1m' });
+    }
+    while (out.length < n) {
+      out.push({ coin: state.coin, platform: state.platform, tf: state.tf || '1m' });
+    }
+    return out.slice(0, n);
+  }
+
+  function chartHost() {
+    if (loadCtx && loadCtx.pane && loadCtx.pane.host) return loadCtx.pane.host;
+    if (isMulti()) {
+      const p = activePane();
+      if (p && p.host) return p.host;
+    }
+    return $('chart');
+  }
+
+  function bumpGen(pane) {
+    if (pane) { pane.gen = (pane.gen || 0) + 1; return pane.gen; }
+    histGen += 1;
+    return histGen;
+  }
+  function readGen(pane) {
+    return pane ? (pane.gen || 0) : histGen;
+  }
+  function currentGen() {
+    return readGen(loadPaneRef());
+  }
+  function loadPaneRef() {
+    if (loadCtx && loadCtx.pane) return loadCtx.pane;
+    if (isMulti()) return activePane();
+    return null;
+  }
+
+  function saveGlobalsToPane(pane) {
+    if (!pane) return;
+    pane.chart = chart;
+    pane.series = series;
+    pane.bars = bars;
+    pane.coin = state.coin;
+    pane.platform = state.platform;
+    pane.tf = state.tf;
+    pane.liveKey = liveChartKey;
+  }
+  function bindPaneCharts(pane) {
+    if (!pane) return;
+    chart = pane.chart || null;
+    series = pane.series || null;
+    bars = pane.bars || [];
+    liveChartKey = pane.liveKey || barCacheKey(COIN_BY_ID[pane.coin], pane.tf, pane.platform);
+  }
+
+  function venueShort(plat) {
+    if (plat === 'hyperliquid') return 'HL';
+    if (plat === 'binance') return 'Binance';
+    if (plat === 'mexc') return 'MEXC';
+    return 'Aster';
+  }
+
+  function updatePaneHead(pane) {
+    if (!pane || !pane.el) return;
+    const head = pane.el.querySelector('.pane-head');
+    if (!head) return;
+    const c = COIN_BY_ID[pane.coin] || currentCoin();
+    const on = pane.tf;
+    head.innerHTML = '<button type="button" class="pane-sym" data-pane-pick>' +
+      logoHtml(c.id, c.name) +
+      '<b>' + (c.name || c.id) + '</b>' +
+      '<em>' + venueShort(pane.platform) + '</em></button>' +
+      '<div class="pane-tf">' + TFS.map(function (tf) {
+        return '<button type="button" data-tf="' + tf + '"' + (tf === on ? ' class="on"' : '') + '>' + TF_LABEL[tf] + '</button>';
+      }).join('') + '</div>';
+    head.hidden = !isMulti();
+  }
+
+  function renderMcMenu() {
+    const box = $('mcMenu');
+    if (!box) return;
+    let html = '<h4>Multi-Chart</h4>';
+    let last = 0;
+    MC_LAYOUTS.forEach(function (L) {
+      if (L.group !== last) {
+        if (last) html += '</div></div>';
+        html += '<div class="mc-row"><span class="n">' + L.group + '</span><div class="mc-icons">';
+        last = L.group;
+      }
+      html += '<button type="button" class="mc-icon' + (mc.layout === L.id ? ' on' : '') + '" data-mc-layout="' + L.id + '" title="' + L.n + ' chart' + (L.n > 1 ? 's' : '') + '">' +
+        '<span class="mc-icon-grid" style="grid-template-columns:' + L.cols + ';grid-template-rows:' + L.rows + '">' +
+        L.cells.map(function (c) {
+          return '<i style="grid-column:' + c.col + ' / span ' + c.colSpan + ';grid-row:' + c.row + ' / span ' + c.rowSpan + '"></i>';
+        }).join('') +
+        '</span></button>';
+    });
+    if (last) html += '</div></div>';
+    html += '<h4 class="sub">Multi-Chart Sync</h4>';
+    [['symbol', 'Symbol'], ['interval', 'Interval'], ['crosshair', 'Crosshair'], ['time', 'Time'], ['dateRange', 'Date Range']].forEach(function (row) {
+      html += '<div class="mc-sync-row"><span>' + row[1] + '</span>' +
+        '<button type="button" class="mc-tog' + (mc.sync[row[0]] ? ' on' : '') + '" data-mc-sync="' + row[0] + '" aria-pressed="' + !!mc.sync[row[0]] + '"><i></i></button></div>';
+    });
+    box.innerHTML = html;
+  }
+
+  function openMcMenu(on) {
+    const menu = $('mcMenu');
+    const btn = $('btnMultiChart');
+    const wrap = $('chartWrap');
+    if (!menu || !btn) return;
+    const show = on == null ? menu.hidden : !!on;
+    if (show) {
+      renderMcMenu();
+      document.body.appendChild(menu);
+      const r = btn.getBoundingClientRect();
+      const top = Math.round(r.bottom + 6);
+      menu.style.top = top + 'px';
+      menu.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + 'px';
+      menu.style.left = 'auto';
+      menu.style.maxHeight = Math.max(220, window.innerHeight - top - 16) + 'px';
+    } else if (wrap && menu.parentElement !== wrap) {
+      wrap.appendChild(menu);
+    }
+    menu.hidden = !show;
+    btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+  }
+
+  function placeChartChrome() {
+    const tools = $('chartTools');
+    const wrap = $('chartWrap');
+    if (!tools || !wrap) return;
+    const tip = $('tradeTip');
+    if (isMulti()) {
+      const pane = activePane();
+      if (pane && pane.el) {
+        pane.el.appendChild(tools);
+        if (tip) pane.el.appendChild(tip);
+      }
+    } else if (tools.parentElement !== wrap) {
+      const topbar = wrap.querySelector('.chart-topbar');
+      if (topbar && topbar.nextSibling) wrap.insertBefore(tools, topbar.nextSibling);
+      else wrap.appendChild(tools);
+    }
+  }
+
+  function bindPaneChartEvents(pane) {
+    if (!pane || !pane.chart || pane._bound) return;
+    pane._bound = true;
+    pane.chart.timeScale().subscribeVisibleLogicalRangeChange(function (range) {
+      if (mcSyncing) return;
+      if (pane.i === mc.active) {
+        renderOverlay(); renderDrawings(); renderSessionMarks();
+        placeTradeTip();
+        maybeLoadOlder(range);
+      }
+      syncPaneTimes(pane);
+    });
+    pane.chart.subscribeCrosshairMove(function (param) {
+      if (pane.i === mc.active) onTradeTipCrosshair(param);
+      syncPaneCrosshair(pane, param);
+    });
+  }
+
+  function ensurePaneDom(i, cell) {
+    const grid = $('chartGrid');
+    let el = grid && grid.querySelector('.chart-pane[data-pane="' + i + '"]');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'chart-pane';
+      el.setAttribute('data-pane', String(i));
+      el.id = 'chartPane' + i;
+      el.innerHTML = '<div class="pane-head"></div>' +
+        '<div class="chart pane-chart"></div>' +
+        '<div class="sess-marks" aria-hidden="true"></div>' +
+        '<div class="chart-overlay"></div>' +
+        '<div class="chart-draw"></div>';
+      grid.appendChild(el);
+    }
+    el.style.gridColumn = cell.col + ' / span ' + cell.colSpan;
+    el.style.gridRow = cell.row + ' / span ' + cell.rowSpan;
+    el.classList.toggle('active', i === mc.active);
+    const host = i === 0 ? $('chart') : el.querySelector('.pane-chart');
+    const overlay = i === 0 ? $('chartOverlay') : el.querySelector('.chart-overlay');
+    const draw = i === 0 ? $('chartDraw') : el.querySelector('.chart-draw');
+    const sess = i === 0 ? $('sessMarks') : el.querySelector('.sess-marks');
+    return { el: el, host: host, overlay: overlay, draw: draw, sess: sess };
+  }
+
+  function destroyPaneChart(pane) {
+    if (!pane) return;
+    if (pane.abort) try { pane.abort.abort(); } catch (e) { /* */ }
+    if (pane.chart && pane.chart !== chart) {
+      try { pane.chart.remove(); } catch (e) { /* */ }
+    }
+    pane.chart = pane.series = null;
+    pane.bars = [];
+    pane._bound = false;
+  }
+
+  function applyLayout(id, { fromInit } = {}) {
+    const L = MC_LAYOUT_BY_ID[id] || MC_LAYOUT_BY_ID['1'];
+    const prevLayout = mc.layout;
+    const prevRuntime = mcRuntime.slice();
+    if (prevRuntime[mc.active]) saveGlobalsToPane(prevRuntime[mc.active]);
+
+    mc.layout = L.id;
+    const keep = [];
+    if (prevRuntime.length) {
+      prevRuntime.forEach(function (p) {
+        keep.push({ coin: p.coin, platform: p.platform, tf: p.tf, chart: p.chart, series: p.series, bars: p.bars, liveKey: p.liveKey, gen: p.gen });
+      });
+    } else {
+      mc.panes.forEach(function (p) { keep.push({ coin: p.coin, platform: p.platform, tf: p.tf }); });
+    }
+    if (!keep.length) {
+      keep.push({ coin: state.coin, platform: state.platform, tf: state.tf, chart: chart, series: series, bars: bars, liveKey: liveChartKey, gen: histGen });
+    } else if (keep[0] && !keep[0].chart && chart) {
+      keep[0].chart = chart;
+      keep[0].series = series;
+      keep[0].bars = bars;
+      keep[0].liveKey = liveChartKey;
+      keep[0].coin = state.coin;
+      keep[0].platform = state.platform;
+      keep[0].tf = state.tf;
+    }
+    const filled = fillMcPanes(keep, L.n);
+    if (mc.active >= L.n) mc.active = 0;
+
+    const grid = $('chartGrid');
+    const wrap = $('chartWrap');
+    if (!grid || !wrap) return;
+    document.body.classList.toggle('multi-chart', L.id !== '1');
+    grid.className = 'chart-grid layout-' + (L.id === '1' ? '1' : L.n);
+    grid.style.gridTemplateColumns = L.id === '1' ? '' : L.cols;
+    grid.style.gridTemplateRows = L.id === '1' ? '' : L.rows;
+
+    /* Drop unused pane DOM / charts */
+    grid.querySelectorAll('.chart-pane').forEach(function (el) {
+      const i = +el.getAttribute('data-pane');
+      if (i >= L.n && i !== 0) {
+        if (keep[i]) destroyPaneChart(keep[i]);
+        el.remove();
+      }
+    });
+    if (L.id === '1') {
+      for (let i = 1; i < keep.length; i++) destroyPaneChart(keep[i]);
+    }
+
+    mcRuntime = [];
+    for (let i = 0; i < L.n; i++) {
+      const spec = filled[i] || filled[0];
+      const dom = ensurePaneDom(i, L.cells[i]);
+      const prev = keep[i] || {};
+      const pane = {
+        i: i,
+        coin: prev.coin || spec.coin,
+        platform: prev.platform || spec.platform,
+        tf: prev.tf || spec.tf,
+        el: dom.el,
+        host: dom.host,
+        overlay: dom.overlay,
+        draw: dom.draw,
+        sess: dom.sess,
+        chart: prev.chart || null,
+        series: prev.series || null,
+        bars: prev.bars || [],
+        liveKey: prev.liveKey || '',
+        gen: prev.gen || 0,
+        abort: null,
+        _bound: !!(prev.chart && prev._bound)
+      };
+      if (i === 0 && !pane.chart && chart) {
+        pane.chart = chart;
+        pane.series = series;
+        pane.bars = bars;
+        pane.liveKey = liveChartKey;
+        pane.coin = state.coin;
+        pane.platform = state.platform;
+        pane.tf = state.tf;
+        pane._bound = true;
+      }
+      if (pane.chart) bindPaneChartEvents(pane);
+      mcRuntime.push(pane);
+      updatePaneHead(pane);
+    }
+
+    const active = mcRuntime[mc.active] || mcRuntime[0];
+    if (active) {
+      state.coin = active.coin;
+      state.platform = active.platform;
+      state.tf = active.tf;
+      bindPaneCharts(active);
+    }
+    placeChartChrome();
+    renderTf();
+    renderAll();
+    sizeChart();
+    saveMc();
+    openMcMenu(false);
+    if ($('mcMenu') && !$('mcMenu').hidden) renderMcMenu();
+
+    /* Load missing panes: active first, others lazy */
+    mcRuntime.forEach(function (pane, i) {
+      if (pane.chart && pane.bars && pane.bars.length) {
+        try { pane.chart.applyOptions({ width: pane.host.clientWidth, height: pane.host.clientHeight }); } catch (e) { /* */ }
+        return;
+      }
+      const delay = (i === mc.active) ? 0 : (fromInit ? 80 + i * 120 : 40 + i * 80);
+      setTimeout(function () {
+        if (mc.layout !== L.id) return;
+        loadPaneChart(pane, { background: i !== mc.active });
+      }, delay);
+    });
+    if (!fromInit && L.id !== '1') subscribeLive();
+    startMcPoll();
+    if (prevLayout === '1' && L.id !== '1' && active && active.chart) {
+      requestAnimationFrame(function () { sizeChart(); renderOverlay(); renderDrawings(); renderSessionMarks(); });
+    }
+    if (L.id === '1') {
+      requestAnimationFrame(function () {
+        sizeChart();
+        renderOverlay(); renderDrawings(); renderSessionMarks();
+        if (!$('chart') || !$('chart').querySelector('canvas')) {
+          chart = series = null;
+          loadChart();
+        }
+      });
+      subscribeLive();
+    }
+  }
+
+  let mcLoadQueue = Promise.resolve();
+  function loadPaneChart(pane, opts) {
+    const run = function () { return loadPaneChartNow(pane, opts); };
+    mcLoadQueue = mcLoadQueue.then(run, run);
+    return mcLoadQueue;
+  }
+  async function loadPaneChartNow(pane, opts) {
+    if (!pane || !pane.host) return;
+    const background = !!(opts && opts.background);
+    const want = { coin: pane.coin, platform: pane.platform, tf: pane.tf };
+    const snap = {
+      chart: chart, series: series, bars: bars, liveChartKey: liveChartKey,
+      coin: state.coin, platform: state.platform, tf: state.tf
+    };
+    loadCtx = { pane: pane, background: background };
+    chart = pane.chart || null;
+    series = pane.series || null;
+    bars = pane.bars || [];
+    state.coin = want.coin;
+    state.platform = want.platform;
+    state.tf = want.tf;
+    try {
+      await loadChart({ background: background });
+      saveGlobalsToPane(pane);
+      pane.coin = want.coin;
+      pane.platform = want.platform;
+      pane.tf = want.tf;
+      bindPaneChartEvents(pane);
+      updatePaneHead(pane);
+      if (pane.i === mc.active) {
+        refreshTradeMarkers();
+        renderOverlay(); renderDrawings(); renderSessionMarks();
+        renderAssetHead();
+      }
+    } catch (e) { /* */ }
+    loadCtx = null;
+    if (background && pane.i !== mc.active) {
+      chart = snap.chart;
+      series = snap.series;
+      bars = snap.bars;
+      liveChartKey = snap.liveChartKey;
+      state.coin = snap.coin;
+      state.platform = snap.platform;
+      state.tf = snap.tf;
+    } else if (pane.i === mc.active) {
+      state.coin = want.coin;
+      state.platform = want.platform;
+      state.tf = want.tf;
+    }
+  }
+
+  function setActivePane(i, { force } = {}) {
+    if (!mcRuntime[i]) return;
+    if (i === mc.active && !force) {
+      document.querySelectorAll('.chart-pane').forEach(function (el) {
+        el.classList.toggle('active', el.getAttribute('data-pane') === String(i));
+      });
+      return;
+    }
+    const prev = activePane();
+    if (prev) saveGlobalsToPane(prev);
+    stashCurrentBars();
+    mc.active = i;
+    const pane = mcRuntime[i];
+    state.coin = pane.coin;
+    state.platform = pane.platform;
+    state.tf = pane.tf;
+    state.livePrice = (pane.bars && pane.bars.length) ? pane.bars[pane.bars.length - 1].close : null;
+    lastTickAt = 0;
+    pendingTick = null;
+    bindPaneCharts(pane);
+    document.querySelectorAll('.chart-pane').forEach(function (el) {
+      el.classList.toggle('active', el.getAttribute('data-pane') === String(i));
+    });
+    placeChartChrome();
+    renderTf();
+    renderAll();
+    if (pane.chart && pane.bars && pane.bars.length) {
+      sizeChart();
+      refreshTradeMarkers();
+      renderOverlay(); renderDrawings(); renderSessionMarks();
+      subscribeLive();
+    } else {
+      loadChart();
+    }
+    saveMc();
+  }
+
+  function setPaneTf(i, tf) {
+    if (TFS.indexOf(tf) < 0 || !mcRuntime[i]) return;
+    if (mc.sync.interval) {
+      mcRuntime.forEach(function (p, idx) {
+        p.tf = tf;
+        updatePaneHead(p);
+        if (idx !== i) loadPaneChart(p, { background: true });
+      });
+      if (i !== mc.active) setActivePane(i);
+      state.tf = tf;
+      saveUi();
+      renderTf();
+      loadChart();
+    } else {
+      mcRuntime[i].tf = tf;
+      updatePaneHead(mcRuntime[i]);
+      if (i === mc.active) {
+        state.tf = tf;
+        saveUi();
+        renderTf();
+        loadChart();
+      } else {
+        loadPaneChart(mcRuntime[i], { background: true });
+      }
+    }
+    saveMc();
+  }
+
+  function onMcCoinChange(id) {
+    if (!isMulti()) return;
+    if (mc.sync.symbol) {
+      mcRuntime.forEach(function (p, idx) {
+        const c = COIN_BY_ID[id];
+        if (!c || !coinAvailable(c, p.platform)) return;
+        p.coin = id;
+        updatePaneHead(p);
+        if (idx !== mc.active) loadPaneChart(p, { background: true });
+      });
+    } else if (activePane()) {
+      activePane().coin = id;
+      updatePaneHead(activePane());
+    }
+    saveMc();
+  }
+  function onMcPlatformChange(id) {
+    if (!isMulti() || !activePane()) return;
+    activePane().platform = id;
+    updatePaneHead(activePane());
+    saveMc();
+  }
+  function onMcTfChange(tf) {
+    if (!isMulti()) return;
+    if (mc.sync.interval) {
+      mcRuntime.forEach(function (p, idx) {
+        p.tf = tf;
+        updatePaneHead(p);
+        if (idx !== mc.active) loadPaneChart(p, { background: true });
+      });
+    } else if (activePane()) {
+      activePane().tf = tf;
+      updatePaneHead(activePane());
+    }
+    saveMc();
+  }
+
+  function syncPaneCrosshair(src, param) {
+    if (!isMulti() || !mc.sync.crosshair || mcSyncing) return;
+    if (!param || param.time == null) {
+      mcSyncing = true;
+      mcRuntime.forEach(function (p) {
+        if (p === src || !p.chart) return;
+        try { p.chart.clearCrosshairPosition(); } catch (e) { /* */ }
+      });
+      mcSyncing = false;
+      return;
+    }
+    const t = toUnixSec(param.time);
+    if (!t) return;
+    mcSyncing = true;
+    mcRuntime.forEach(function (p) {
+      if (p === src || !p.chart || !p.series || !p.bars || !p.bars.length) return;
+      let bar = null;
+      for (let i = p.bars.length - 1; i >= 0; i--) {
+        if (p.bars[i].time <= t) { bar = p.bars[i]; break; }
+      }
+      if (!bar) bar = p.bars[0];
+      try { p.chart.setCrosshairPosition(bar.close, bar.time, p.series); } catch (e) { /* */ }
+    });
+    mcSyncing = false;
+  }
+
+  function syncPaneTimes(src) {
+    if (!isMulti() || mcSyncing || !src || !src.chart) return;
+    if (!mc.sync.time && !mc.sync.dateRange) return;
+    let range = null;
+    try { range = src.chart.timeScale().getVisibleRange(); } catch (e) { return; }
+    if (!range || range.from == null || range.to == null) return;
+    mcSyncing = true;
+    mcRuntime.forEach(function (p) {
+      if (p === src || !p.chart) return;
+      try {
+        if (mc.sync.dateRange) {
+          p.chart.timeScale().setVisibleRange({ from: range.from, to: range.to });
+        } else if (mc.sync.time) {
+          const pr = p.chart.timeScale().getVisibleRange();
+          if (!pr) return;
+          const span = pr.to - pr.from;
+          if (!(span > 0)) return;
+          p.chart.timeScale().setVisibleRange({ from: range.to - span, to: range.to });
+        }
+      } catch (e) { /* */ }
+    });
+    mcSyncing = false;
+  }
+
+  function routeCandleToPanes(bar, coin, interval, plat) {
+    if (!isMulti() || !bar) return;
+    mcRuntime.forEach(function (p) {
+      if (p.i === mc.active) return;
+      if (p.tf !== interval || p.platform !== plat) return;
+      const c = COIN_BY_ID[p.coin];
+      if (plat === 'hyperliquid') {
+        if (!c || !c.hl || c.hl.coin !== coin) return;
+      } else if (plat === 'binance') {
+        if (!c || !c.binance || String(c.binance.symbol).toUpperCase() !== String(coin).toUpperCase()) return;
+      } else if (plat === 'aster') {
+        if (!c || !c.aster || String(c.aster.symbol).toUpperCase() !== String(coin).toUpperCase()) return;
+      } else return;
+      applyBarToPane(p, bar);
+    });
+  }
+
+  function applyBarToPane(pane, bar) {
+    if (!pane || !pane.series || !bar || !bar.time) return;
+    bar = normalizeBars([bar], pane.tf)[0];
+    if (!bar) return;
+    if (!pane.bars) pane.bars = [];
+    const last = pane.bars[pane.bars.length - 1];
+    if (!last) {
+      pane.bars = [bar];
+      try { pane.series.setData(pane.bars); } catch (e) { /* */ }
+      return;
+    }
+    if (bar.time === last.time) {
+      pane.bars[pane.bars.length - 1] = {
+        time: bar.time, open: last.open,
+        high: Math.max(last.high, bar.high),
+        low: Math.min(last.low, bar.low),
+        close: bar.close,
+        vol: (bar.vol > 0 ? bar.vol : last.vol) || 0,
+        quote: (bar.quote > 0 ? bar.quote : last.quote) || 0
+      };
+      try { pane.series.update(pane.bars[pane.bars.length - 1]); } catch (e) { /* */ }
+    } else if (bar.time > last.time) {
+      pane.bars.push(bar);
+      try { pane.series.update(bar); } catch (e) { /* */ }
+    }
+  }
+
+  function subscribeMcExtras() {
+    if (!isMulti() || !ws || ws.readyState !== 1 || wsKind !== 'hl') return;
+    const next = [];
+    mcRuntime.forEach(function (p) {
+      if (p.i === mc.active || p.platform !== 'hyperliquid') return;
+      const c = COIN_BY_ID[p.coin];
+      const coin = c && c.hl && c.hl.coin;
+      if (!coin) return;
+      const sub = { type: 'candle', coin: coin, interval: p.tf };
+      const key = coin + '|' + p.tf;
+      next.push({ key: key, sub: sub });
+    });
+    const nextKeys = {};
+    next.forEach(function (x) { nextKeys[x.key] = 1; });
+    mcExtraSubs.forEach(function (x) {
+      if (nextKeys[x.key]) return;
+      try { ws.send(JSON.stringify({ method: 'unsubscribe', subscription: x.sub })); } catch (e) { /* */ }
+    });
+    const have = {};
+    mcExtraSubs.forEach(function (x) { have[x.key] = 1; });
+    next.forEach(function (x) {
+      if (have[x.key]) return;
+      try { ws.send(JSON.stringify({ method: 'subscribe', subscription: x.sub })); } catch (e) { /* */ }
+    });
+    mcExtraSubs = next;
+  }
+
+  function startMcPoll() {
+    if (mcPollTimer) { clearInterval(mcPollTimer); mcPollTimer = 0; }
+    if (!isMulti()) return;
+    mcPollTimer = setInterval(function () {
+      if (!isMulti()) return;
+      mcRuntime.forEach(function (p) {
+        if (p.i === mc.active) return;
+        if (p.platform === 'hyperliquid' && wsKind === 'hl' && ws && ws.readyState === 1) return;
+        if (!p.chart) return;
+        const c = COIN_BY_ID[p.coin];
+        if (!c) return;
+        fetchRecentBars(c, p.tf, null, p.platform).then(function (recent) {
+          if (!isMulti() || !recent || !recent.length || p.i === mc.active) return;
+          const merged = mergeBars(p.bars, normalizeBars(recent, p.tf), p.tf);
+          p.bars = merged;
+          try { p.series.setData(merged); } catch (e) { /* */ }
+          putBarCache(barCacheKey(c, p.tf, p.platform), merged);
+        }).catch(function () {});
+      });
+    }, 5000);
+  }
+
+  function renderPaneDecor(pane) {
+    if (!pane || pane.i === mc.active || !pane.chart || !pane.series) return;
+    /* Trade markers for this pane's symbol */
+    const snapBars = bars, snapSeries = series, snapCoin = state.coin, snapPlat = state.platform, snapTf = state.tf;
+    bars = pane.bars || [];
+    series = pane.series;
+    state.coin = pane.coin;
+    state.platform = pane.platform;
+    state.tf = pane.tf;
+    try { refreshTradeMarkers(); } catch (e) { /* */ }
+    /* Overlay lines for this coin */
+    const overlay = pane.overlay || pane.el.querySelector('.chart-overlay');
+    const draw = pane.draw || pane.el.querySelector('.chart-draw');
+    if (overlay) {
+      const holdO = $('chartOverlay');
+      if (holdO && holdO !== overlay) {
+        /* renderOverlay writes to #chartOverlay; temporarily swap id is too risky. skip or duplicate later. */
+      }
+    }
+    bars = snapBars; series = snapSeries;
+    state.coin = snapCoin; state.platform = snapPlat; state.tf = snapTf;
+    if (pane.i !== mc.active) {
+      /* refreshTradeMarkers set series markers on pane.series already; globals restored so next active render is fine */
+    }
+  }
+
+  function bindMultiChart() {
+    const btn = $('btnMultiChart');
+    const menu = $('mcMenu');
+    const grid = $('chartGrid');
+    if (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault(); ev.stopPropagation();
+        openMcMenu(menu && menu.hidden);
+      });
+    }
+    if (menu) {
+      menu.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        const lay = ev.target.closest('[data-mc-layout]');
+        if (lay) { applyLayout(lay.getAttribute('data-mc-layout')); return; }
+        const tog = ev.target.closest('[data-mc-sync]');
+        if (tog) {
+          const k = tog.getAttribute('data-mc-sync');
+          mc.sync[k] = !mc.sync[k];
+          tog.classList.toggle('on', mc.sync[k]);
+          tog.setAttribute('aria-pressed', mc.sync[k] ? 'true' : 'false');
+          saveMc();
+        }
+      });
+    }
+    document.addEventListener('click', function (ev) {
+      if (!menu || menu.hidden) return;
+      if (ev.target.closest && (ev.target.closest('#mcMenu') || ev.target.closest('#btnMultiChart'))) return;
+      openMcMenu(false);
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && menu && !menu.hidden) openMcMenu(false);
+    });
+    if (grid) {
+      grid.addEventListener('pointerdown', function (ev) {
+        const paneEl = ev.target.closest('.chart-pane');
+        if (!paneEl || !isMulti()) return;
+        const i = +paneEl.getAttribute('data-pane');
+        if (i !== mc.active && !ev.target.closest('[data-mc-layout]')) setActivePane(i);
+      }, true);
+      grid.addEventListener('click', function (ev) {
+        if (!isMulti()) return;
+        const paneEl = ev.target.closest('.chart-pane');
+        if (!paneEl) return;
+        const i = +paneEl.getAttribute('data-pane');
+        if (ev.target.closest('[data-pane-pick]')) {
+          ev.preventDefault(); ev.stopPropagation();
+          setActivePane(i);
+          openMktPicker();
+          return;
+        }
+        const tfBtn = ev.target.closest('.pane-tf [data-tf]');
+        if (tfBtn) {
+          ev.preventDefault(); ev.stopPropagation();
+          setPaneTf(i, tfBtn.getAttribute('data-tf'));
+        }
+      });
+    }
+  }
+
+  function initMultiChart() {
+    loadMc();
+    bindMultiChart();
+    mcReady = true;
+    if (mc.layout !== '1') {
+      const saved = mc.layout;
+      /* Seed pane 0 from the live chart, then expand. */
+      mc.panes[0] = { coin: state.coin, platform: state.platform, tf: state.tf };
+      applyLayout(saved, { fromInit: true });
+    } else {
+      mc.panes = [{ coin: state.coin, platform: state.platform, tf: state.tf }];
+    }
+  }
+
+
   async function init() {
     applyVenueSnapshot();
     loadSaved();
@@ -5438,6 +6364,7 @@
     bindChartUi();
     if (isDesktop()) loadChart();
     subscribeLive();
+    if (typeof initMultiChart === 'function') initMultiChart();
     setInterval(() => { refreshDayChange(); }, 30000);
     setInterval(() => {
       if (!wsIsLive()) refreshPrice({ quiet: true });
