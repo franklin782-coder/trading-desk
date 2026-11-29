@@ -21,6 +21,14 @@
   var histInflight = {};
   var sparkIo = null;
   var expanded = {};
+  var WIDGET_KEY = 'td-info-widgets-v1';
+  var collapsed = {};
+  try { collapsed = JSON.parse(localStorage.getItem(WIDGET_KEY) || '{}') || {}; } catch (e) { collapsed = {}; }
+  function isCollapsed(id) { return !!collapsed[id]; }
+  function setCollapsed(id, on) {
+    collapsed[id] = !!on;
+    try { localStorage.setItem(WIDGET_KEY, JSON.stringify(collapsed)); } catch (e) { /* */ }
+  }
 
   try { soundOn = localStorage.getItem(SOUND_KEY) === '1'; } catch (e) { /* */ }
   try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {}; } catch (e) { seen = {}; }
@@ -308,8 +316,32 @@
     return items.slice(0, 60);
   }
 
-  function panelHead(title, chip, extra) {
-    return '<header class="info-ph"><h2>' + title + '</h2>' + (chip || '') + (extra || '') + '</header>';
+  function panelHead(id, title, chip, extra) {
+    var on = isCollapsed(id);
+    return '<header class="info-ph" data-wtoggle="' + id + '" role="button" tabindex="0" aria-expanded="' + (on ? 'false' : 'true') + '">' +
+      '<span class="info-chev" aria-hidden="true">' + (on ? '▸' : '▾') + '</span>' +
+      '<h2>' + title + '</h2>' + (chip || '') + (extra || '') +
+    '</header>';
+  }
+  function panelStart(id, extraClass) {
+    return '<section class="info-panel' + (isCollapsed(id) ? ' is-collapsed' : '') + (extraClass ? ' ' + extraClass : '') +
+      '" id="panel' + id.charAt(0).toUpperCase() + id.slice(1) + '" data-widget="' + id + '">';
+  }
+  function captureScroll(root) {
+    var map = {};
+    root.querySelectorAll('.info-pbody').forEach(function (el) {
+      var w = el.closest('[data-widget]');
+      if (w) map[w.getAttribute('data-widget')] = el.scrollTop;
+    });
+    return map;
+  }
+  function restoreScroll(root, map) {
+    if (!map) return;
+    root.querySelectorAll('.info-pbody').forEach(function (el) {
+      var w = el.closest('[data-widget]');
+      var id = w && w.getAttribute('data-widget');
+      if (id && map[id] != null) el.scrollTop = map[id];
+    });
   }
 
   function render(snap) {
@@ -338,90 +370,99 @@
 
     var srcDown = (snap.feedStatus || []).filter(function (s) { return !s.ok; }).map(function (s) { return s.name; });
 
+    var scrolls = captureScroll(root);
+    var hlRows = hl.map(function (r) {
+      var apr = fundApr(r.funding);
+      var fundCls = (r.funding || 0) >= 0 ? 'up' : 'dn';
+      return '<div class="hl-tr"><span>' + esc(r.label || r.coin) + '</span>' +
+        '<span>' + (r.mark ? fmtUsd(r.mark) : '—') + '</span>' +
+        '<span class="' + fundCls + '">' + (isFinite(r.funding) ? (r.funding * 100).toFixed(4) + '%' : '—') + '</span>' +
+        '<span class="' + fundCls + '">' + (apr != null ? apr.toFixed(1) + '%' : '—') + '</span>' +
+        '<span>' + (r.oi ? fmtUsd(r.oi * (r.mark || 0)) : '—') + '</span></div>';
+    }).join('');
+
     root.innerHTML =
       '<div class="info-mob-tabs" id="infoMobTabs">' +
         '<button type="button" data-mtab="feed"' + (mobileTab === 'feed' ? ' class="on"' : '') + '>Feed</button>' +
         '<button type="button" data-mtab="poly"' + (mobileTab === 'poly' ? ' class="on"' : '') + '>Markets</button>' +
-        '<button type="button" data-mtab="cal"' + (mobileTab === 'cal' ? ' class="on"' : '') + '>Calendar</button>' +
+        '<button type="button" data-mtab="cal"' + (mobileTab === 'cal' ? ' class="on"' : '') + '>Events</button>' +
         '<button type="button" data-mtab="flow"' + (mobileTab === 'flow' ? ' class="on"' : '') + '>Flows</button>' +
       '</div>' +
       '<div class="info-desk" data-mtab="' + mobileTab + '">' +
 
-      '<section class="info-panel" id="panelFeed" data-panel="feed">' +
-        panelHead('News &amp; US alerts',
-          statusChip((snap.news.ok || snap.gov.ok) ? { ok: true, cached: !!(snap.news.cached || snap.gov.cached) } : snap.news),
-          '<button type="button" class="info-bell' + (soundOn ? ' on' : '') + '" id="btnInfoSound" title="Sound for new US government alerts and Trump posts">' + (soundOn ? 'Sound on' : 'Sound off') + '</button>') +
-        '<div class="info-ptools">' +
-          '<div class="info-filters" id="infoFeedFilters">' +
-            '<button type="button" data-ff="all"' + (feedFilter === 'all' ? ' class="on"' : '') + '>All</button>' +
-            '<button type="button" data-ff="news"' + (feedFilter === 'news' ? ' class="on"' : '') + '>News</button>' +
-            '<button type="button" data-ff="gov"' + (feedFilter === 'gov' ? ' class="on"' : '') + '>US Gov</button>' +
+      '<div class="info-col info-col-left">' +
+        panelStart('cal', 'info-panel-cal info-w-accent-purple') +
+          panelHead('cal', 'Events', statusChip(snap.calendar), '<span class="info-tz">UTC+5</span>') +
+          '<div class="info-pbody cal-list">' + (calItems.length ? calItems.map(calRow).join('') : '<div class="info-empty">No upcoming events</div>') + '</div>' +
+        '</section>' +
+        panelStart('flow', 'info-w-accent-green') +
+          panelHead('flow', 'Liquidations', statusChip(snap.liquidations)) +
+          '<div class="info-pbody">' +
+            '<div class="liq-mkt"><div class="liq-tot">Total ' + fmtUsd(mkt.totalUsd) + '</div>' + liqBar(mkt.longUsd, mkt.shortUsd) + '</div>' +
+            '<div class="liq-coins">' + coins.map(function (c) {
+              return '<div class="liq-coin"><div class="liq-sym">' + esc(c.coin) + ' <b>' + fmtUsd(c.liq) + '</b></div>' + liqBar(c.longUsd, c.shortUsd) + '</div>';
+            }).join('') + '</div>' +
+            '<div class="liq-tape-h">Force-order tape ' + forceLabel(force) + '</div>' +
+            '<div class="liq-tape">' + (tape.length ? tape.map(function (p) {
+              return '<div class="tape-row ' + (p.side === 'long' ? 'dn' : 'up') + '"><b>' + esc(p.coin || p.symbol || '') + '</b> ' +
+                esc(p.side === 'long' ? 'long liq' : 'short liq') + ' ' + fmtUsd(p.usd) +
+                '<span>' + esc(fmtClock(p.ts)) + '</span></div>';
+            }).join('') : '<div class="info-empty">No live tape' + (force.error ? ' · ' + esc(force.error) : '') + '</div>') + '</div>' +
           '</div>' +
-          '<div class="info-note slim">Fed chair: Kevin Warsh (since 22 May 2026)' +
-            (srcDown.length ? (' · down: ' + esc(srcDown.join(', '))) : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="info-pbody info-feed">' + (feed.length ? feed.map(renderFeedItem).join('') : '<div class="info-empty">No headlines</div>') + '</div>' +
-      '</section>' +
-
-      '<div class="info-col-side">' +
-
-      '<section class="info-panel" id="panelPoly" data-panel="poly">' +
-        panelHead('Polymarket', statusChip(snap.polymarket)) +
-        '<div class="info-ptools"><div class="info-search"><input id="infoPolyQ" type="search" placeholder="Search Fed, BTC, CPI…" value="' + esc(snap.query || polyFilter) + '" autocomplete="off"/></div></div>' +
-        '<div class="info-pbody poly-list">' + (polyItems.length ? polyItems.slice(0, 20).map(polyCard).join('') : '<div class="info-empty">No markets' + (snap.polymarket.error && !snap.polymarket.ok ? ' · ' + esc(snap.polymarket.error) : '') + '</div>') + '</div>' +
-      '</section>' +
-
-      '<section class="info-panel info-panel-cal" id="panelCal" data-panel="cal">' +
-        panelHead('Calendar', statusChip(snap.calendar), '<span class="info-tz">UTC+5</span>') +
-        '<div class="info-pbody cal-list">' + (calItems.length ? calItems.map(calRow).join('') : '<div class="info-empty">No upcoming events</div>') + '</div>' +
-      '</section>' +
-
-      '<section class="info-panel" id="panelFlow" data-panel="flow">' +
-        panelHead('Liquidations', statusChip(snap.liquidations)) +
-        '<div class="info-pbody">' +
-          '<div class="liq-mkt"><div class="liq-tot">Total ' + fmtUsd(mkt.totalUsd) + '</div>' + liqBar(mkt.longUsd, mkt.shortUsd) + '</div>' +
-          '<div class="liq-coins">' + coins.map(function (c) {
-            return '<div class="liq-coin"><div class="liq-sym">' + esc(c.coin) + ' <b>' + fmtUsd(c.liq) + '</b></div>' + liqBar(c.longUsd, c.shortUsd) + '</div>';
-          }).join('') + '</div>' +
-          '<div class="liq-tape-h">Force-order tape ' + forceLabel(force) + '</div>' +
-          '<div class="liq-tape">' + (tape.length ? tape.map(function (p) {
-            return '<div class="tape-row ' + (p.side === 'long' ? 'dn' : 'up') + '"><b>' + esc(p.coin || p.symbol || '') + '</b> ' +
-              esc(p.side === 'long' ? 'long liq' : 'short liq') + ' ' + fmtUsd(p.usd) +
-              '<span>' + esc(fmtClock(p.ts)) + '</span></div>';
-          }).join('') : '<div class="info-empty">No live tape' + (force.error ? ' · ' + esc(force.error) : '') + '</div>') + '</div>' +
-          '<div class="hl-head">Funding / OI · Hyperliquid ' + statusChip(snap.hl) + '</div>' +
-          '<div class="hl-table">' +
-            '<div class="hl-th"><span>Coin</span><span>Price</span><span>Funding</span><span>APR</span><span>OI</span></div>' +
-            hl.map(function (r) {
-              var apr = fundApr(r.funding);
-              var fundCls = (r.funding || 0) >= 0 ? 'up' : 'dn';
-              return '<div class="hl-tr"><span>' + esc(r.label || r.coin) + '</span>' +
-                '<span>' + (r.mark ? fmtUsd(r.mark) : '—') + '</span>' +
-                '<span class="' + fundCls + '">' + (isFinite(r.funding) ? (r.funding * 100).toFixed(4) + '%' : '—') + '</span>' +
-                '<span class="' + fundCls + '">' + (apr != null ? apr.toFixed(1) + '%' : '—') + '</span>' +
-                '<span>' + (r.oi ? fmtUsd(r.oi * (r.mark || 0)) : '—') + '</span></div>';
-            }).join('') +
-          '</div>' +
-        '</div>' +
-      '</section>' +
-
-      '<section class="info-panel" id="panelTruth" data-panel="flow">' +
-        panelHead('Trump · Truth Social', statusChip(snap.truth)) +
-        '<div class="info-pbody info-feed">' +
-          (truthItems.length ? truthItems.slice(0, 20).map(renderFeedItem).join('') :
-            '<div class="info-empty">No posts' + (!snap.truth.ok && snap.truth.error ? ' · archive feed unavailable' : '') + '</div>') +
-        '</div>' +
-      '</section>' +
-
-      '<div class="info-soon-row" data-panel="poly">' +
-        '<div class="info-soon"><span>Agent calls</span><span class="info-chip soon">Soon</span><em>Agents will read this desk and post trade calls here.</em></div>' +
-        '<div class="info-soon"><span>Kalshi</span><span class="info-chip soon">Soon</span><em>Public API is CORS-blocked. A free Cloudflare Worker will unlock it.</em></div>' +
+        '</section>' +
       '</div>' +
 
-      '</div></div>';
+      '<div class="info-col info-col-main">' +
+        panelStart('poly', 'info-w-accent-green info-w-main') +
+          panelHead('poly', 'Polymarket', statusChip(snap.polymarket)) +
+          '<div class="info-ptools"><div class="info-search"><input id="infoPolyQ" type="search" placeholder="Search Fed, BTC, CPI…" value="' + esc(snap.query || polyFilter) + '" autocomplete="off"/></div></div>' +
+          '<div class="info-pbody poly-list">' + (polyItems.length ? polyItems.slice(0, 20).map(polyCard).join('') : '<div class="info-empty">No markets' + (snap.polymarket.error && !snap.polymarket.ok ? ' · ' + esc(snap.polymarket.error) : '') + '</div>') + '</div>' +
+        '</section>' +
+        panelStart('hl', 'info-w-accent-blue') +
+          panelHead('hl', 'Funding / OI · Hyperliquid', statusChip(snap.hl)) +
+          '<div class="info-pbody">' +
+            '<div class="hl-table">' +
+              '<div class="hl-th"><span>Coin</span><span>Price</span><span>Funding</span><span>APR</span><span>OI</span></div>' +
+              (hlRows || '<div class="info-empty">No funding data</div>') +
+            '</div>' +
+          '</div>' +
+        '</section>' +
+        '<div class="info-soon-row" data-panel="poly" data-widget="soon">' +
+          '<div class="info-soon"><span>Agent calls</span><span class="info-chip soon">Soon</span><em>Agents will read this desk and post trade calls here.</em></div>' +
+          '<div class="info-soon"><span>Kalshi</span><span class="info-chip soon">Soon</span><em>Public API is CORS-blocked. A free Cloudflare Worker will unlock it.</em></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="info-col info-col-right">' +
+        panelStart('feed', 'info-w-accent-blue info-w-news') +
+          panelHead('feed', 'News &amp; US alerts',
+            statusChip((snap.news.ok || snap.gov.ok) ? { ok: true, cached: !!(snap.news.cached || snap.gov.cached) } : snap.news),
+            '<button type="button" class="info-bell' + (soundOn ? ' on' : '') + '" id="btnInfoSound" title="Sound for new US government alerts and Trump posts">' + (soundOn ? 'Sound on' : 'Sound off') + '</button>') +
+          '<div class="info-ptools">' +
+            '<div class="info-filters" id="infoFeedFilters">' +
+              '<button type="button" data-ff="all"' + (feedFilter === 'all' ? ' class="on"' : '') + '>All</button>' +
+              '<button type="button" data-ff="news"' + (feedFilter === 'news' ? ' class="on"' : '') + '>News</button>' +
+              '<button type="button" data-ff="gov"' + (feedFilter === 'gov' ? ' class="on"' : '') + '>US Gov</button>' +
+            '</div>' +
+            '<div class="info-note slim">Fed chair: Kevin Warsh (since 22 May 2026)' +
+              (srcDown.length ? (' · down: ' + esc(srcDown.join(', '))) : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="info-pbody info-feed">' + (feed.length ? feed.map(renderFeedItem).join('') : '<div class="info-empty">No headlines</div>') + '</div>' +
+        '</section>' +
+        panelStart('truth', 'info-w-accent-purple') +
+          panelHead('truth', 'Trump · Truth Social', statusChip(snap.truth)) +
+          '<div class="info-pbody info-feed">' +
+            (truthItems.length ? truthItems.slice(0, 20).map(renderFeedItem).join('') :
+              '<div class="info-empty">No posts' + (!snap.truth.ok && snap.truth.error ? ' · archive feed unavailable' : '') + '</div>') +
+          '</div>' +
+        '</section>' +
+      '</div>' +
+
+      '</div>';
 
     bindAfterRender();
+    restoreScroll(root, scrolls);
   }
 
   function bindAfterRender() {
@@ -464,6 +505,23 @@
       if (lastSnap) render(lastSnap);
     });
     if (root) {
+      root.querySelectorAll('[data-wtoggle]').forEach(function (h) {
+        h.addEventListener('click', function (ev) {
+          if (ev.target.closest('button, input, a')) return;
+          var id = h.getAttribute('data-wtoggle');
+          if (!id) return;
+          setCollapsed(id, !isCollapsed(id));
+          if (lastSnap) render(lastSnap);
+        });
+        h.addEventListener('keydown', function (ev) {
+          if (ev.key !== 'Enter' && ev.key !== ' ') return;
+          ev.preventDefault();
+          var id = h.getAttribute('data-wtoggle');
+          if (!id) return;
+          setCollapsed(id, !isCollapsed(id));
+          if (lastSnap) render(lastSnap);
+        });
+      });
       root.querySelectorAll('[data-expand]').forEach(function (b) {
         b.addEventListener('click', function (ev) {
           ev.preventDefault();
