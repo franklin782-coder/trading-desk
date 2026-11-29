@@ -14,6 +14,30 @@
   var MAX_WS = 10;
   var COLORS = ['#60a5fa', '#c084fc', '#f472b6', '#fb923c', '#facc15', '#34d399', '#22d3ee', '#a3e635', '#f87171', '#818cf8'];
   var EX_SHOW = { binance: 'Binance', bybit: 'Bybit', okx: 'OKX' };
+  /* Only names/addresses published by independent public sources. Never invent an address. */
+  var HIDDEN_TAGS = ['0xnomad'];
+  var KNOWN = [
+    {
+      id: 'aguilatrades',
+      name: 'AguilaTrades',
+      address: '0x1f250df59a777d61cb8bd043c12970f3afe4f925',
+      x: 'https://x.com/AguilaTrades',
+      note: 'Address attributed by Lookonchain and later reports. We have not independently verified who controls it.',
+      links: {}
+    },
+    {
+      id: 'hugewin',
+      name: 'hugewin',
+      address: null,
+      x: null,
+      note: 'No public Hyperliquid address could be confirmed, so this card is a link only.',
+      links: { fomo: 'https://fomo.family/profile/hugewin' }
+    }
+  ];
+  var knownData = {};
+  var muted = {};
+  var feedTimers = {};
+  var feedWs = null;
 
   var $ = function (id) { return document.getElementById(id); };
   var opts = { getCoin: function () { return null; }, toast: function () {}, onChartChange: function () {} };
@@ -35,6 +59,20 @@
     var s = String(a || '');
     if (s.length <= 12) return s;
     return s.slice(0, 6) + '…' + s.slice(-4);
+  }
+  function isHiddenParty(s) {
+    s = String(s || '').toLowerCase();
+    return HIDDEN_TAGS.some(function (t) { return t && s.indexOf(t) >= 0; });
+  }
+  function normAddr(a) { return String(a || '').trim().toLowerCase(); }
+  function windowPnl(port, key) {
+    if (!Array.isArray(port)) return null;
+    for (var i = 0; i < port.length; i++) {
+      if (port[i] && port[i][0] === key && port[i][1] && Array.isArray(port[i][1].pnlHistory) && port[i][1].pnlHistory.length) {
+        return parseFloat(port[i][1].pnlHistory[port[i][1].pnlHistory.length - 1][1]);
+      }
+    }
+    return null;
   }
   function coinSymbol() {
     var c = opts.getCoin && opts.getCoin();
@@ -73,6 +111,7 @@
       var raw = JSON.parse(localStorage.getItem(STORE) || '{}');
       if (Array.isArray(raw)) raw = { wallets: raw };
       showChart = raw.showChart !== false;
+      muted = raw.muted || {};
       wallets = (raw.wallets || []).map(function (w, i) {
         return {
           address: String(w.address || w).toLowerCase(),
@@ -86,6 +125,7 @@
     try {
       localStorage.setItem(STORE, JSON.stringify({
         showChart: showChart,
+        muted: muted,
         wallets: wallets.map(function (w) { return { address: w.address, color: w.color }; })
       }));
     } catch (e) { /* */ }
@@ -186,7 +226,7 @@
   }
   async function refreshWallets() {
     await Promise.all(wallets.map(function (w) { return refreshWallet(w).catch(function () {}); }));
-    if (visible && opts.onChartChange) opts.onChartChange();
+    if ((visible || showChart) && opts.onChartChange) opts.onChartChange();
   }
 
   function closeWalletWs() {
@@ -227,7 +267,7 @@
               list.forEach(function (f) { w.fills.unshift(f); });
               if (w.fills.length > 400) w.fills = w.fills.slice(0, 400);
               if (visible) render();
-              if (visible && opts.onChartChange) opts.onChartChange();
+              if ((visible || showChart) && opts.onChartChange) opts.onChartChange();
             }
           } else if (ch === 'clearinghouseState' && d) {
             /* payload may be the state itself; refresh periodically anyway */
@@ -252,18 +292,20 @@
     saveStore();
     refreshWallet(wallets[wallets.length - 1]).then(function () {
       if (visible) render();
-      if (visible && opts.onChartChange) opts.onChartChange();
+      if (opts.onChartChange) opts.onChartChange();
+      ensureChartFeeds();
     });
-    openWalletWs();
+    if (!showChart) openWalletWs();
     if (!silent && opts.toast) opts.toast('Watching ' + shortAddr(addr));
     return true;
   }
   function removeWallet(addr) {
     wallets = wallets.filter(function (w) { return w.address !== addr; });
     saveStore();
-    openWalletWs();
-    if (visible && opts.onChartChange) opts.onChartChange();
-    render();
+    if (!showChart) openWalletWs();
+    if (opts.onChartChange) opts.onChartChange();
+    if (visible) render();
+    else if (showChart) ensureChartFeeds();
   }
 
   function chip(ok, err) {
@@ -382,6 +424,7 @@
     rows.forEach(function (r) {
       var side = (r.side || '').toLowerCase();
       var addr = r.address_full || r.address || '';
+      if (isHiddenParty(addr) || isHiddenParty(r.user) || isHiddenParty(r.name) || isHiddenParty(r.handle)) return;
       html += '<tr data-watch="' + esc(addr) + '">' +
         '<td class="' + (side === 'long' ? 'up' : 'dn') + '">' + esc((r.side || '').toUpperCase()) + '</td>' +
         '<td class="num">' + (isFinite(r.size) ? Number(r.size).toLocaleString('en-US', { maximumFractionDigits: 4 }) : '—') + '</td>' +
@@ -402,6 +445,9 @@
     if (!j || j.error) { box.innerHTML = '<div class="hold-empty">Whale tape is unavailable. Source: CoinBoss.</div>'; return; }
     var cur = coinSymbol();
     var full = hlCoinName();
+    rows = rows.filter(function (r) {
+      return !isHiddenParty(r.address) && !isHiddenParty(r.user) && !isHiddenParty(r.name) && !isHiddenParty(r.handle);
+    });
     var mine = rows.filter(function (r) {
       var coin = String(r.coin || '').toUpperCase();
       return coin === String(cur).toUpperCase() || coin === String(full).toUpperCase() || coin === ('XYZ:' + cur).toUpperCase();
@@ -470,6 +516,8 @@
           '<div class="hold-panel"><div class="hold-h">HL whale long / short · CoinBoss ' + chip(data.whales && data.whales.success, data.whales && data.whales.error) + '</div><div id="holdWhalesLsBody"></div></div>' +
         '</div>' +
         '<div class="hold-col-m" data-hcol="whales">' +
+          '<div class="hold-panel" id="holdKnown"><div class="hold-h">Known traders</div><div id="holdKnownBody"></div></div>' +
+          '<div class="hold-panel" id="holdLiq"><div class="hold-h">Liquidation map · ' + esc(coinSymbol()) + '</div><div id="holdLiqBody"></div></div>' +
           '<div class="hold-panel" id="holdPos"><div class="hold-h">Largest HL positions · ' + esc(coinSymbol()) + ' · CoinBoss ' + chip(data.pos && data.pos.success, data.pos && data.pos.error) + '</div><div id="holdPosBody"></div></div>' +
         '</div>' +
         '<div class="hold-col-r">' +
@@ -480,8 +528,9 @@
             '<div id="holdWalBody"></div>' +
           '</div>' +
         '</div>' +
+        '<div class="hold-sources" id="holdSources"></div>' +
       '</div>' +
-      '<p class="hold-src">Fear &amp; Greed: <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noopener">alternative.me</a>. Long/short and whale feeds: <a href="https://www.coinboss.com" target="_blank" rel="noopener">CoinBoss</a> (third-party), with Marketlight as a fallback. Wallet positions and fills: official Hyperliquid info API. Up to 10 wallets stream live; the rest refresh on a short poll. This is research data, not financial advice.</p>';
+      '<p class="hold-src">Live cards and chart markers use the official Hyperliquid info API. Long/short, large positions and the $1M+ tape come from CoinBoss (a public third-party feed), with Marketlight as a long/short fallback. HyperDash, CoinGlass, AlphaYou and fomo.family cannot be embedded and their official APIs are paid or blocked in the browser, so those are links. Chart markers follow fills of known and tracked wallets on the current coin. This is research data, not financial advice.</p>';
   }
 
   function applyMob() {
@@ -512,6 +561,9 @@
     renderPos();
     renderTape();
     renderWallets();
+    renderKnown();
+    renderLiqMap();
+    renderSources();
     applyMob();
     bindInner();
   }
@@ -526,9 +578,7 @@
     });
     var tog = $('holdChartToggle');
     if (tog) tog.addEventListener('change', function () {
-      showChart = !!tog.checked;
-      saveStore();
-      if (visible && opts.onChartChange) opts.onChartChange();
+      setTradesOn(!!tog.checked);
     });
     if (root && !root._holdBound) {
       root._holdBound = true;
@@ -549,7 +599,9 @@
   function startLoops() {
     stopLoops();
     function tickAll() {
-      return Promise.all([loadFng(), loadLs(), loadWhales(), loadPos(), loadTape(), refreshWallets()]).then(function () {
+      var jobs = [loadFng(), loadLs(), loadWhales(), loadPos(), loadTape()];
+      if (!showChart) jobs.push(refreshWallets());
+      return Promise.all(jobs).then(function () {
         if (visible) render();
       }).catch(function () { if (visible) render(); });
     }
@@ -558,10 +610,12 @@
       Promise.all([loadLs(), loadWhales(), loadPos(), loadTape()]).then(function () { if (visible) render(); });
     }, 20000);
     timers.slow = setInterval(function () { loadFng().then(function () { if (visible) render(); }); }, 5 * 60e3);
-    timers.wallets = setInterval(function () {
-      refreshWallets().then(function () { if (visible) render(); });
-    }, 12000);
-    openWalletWs();
+    if (!showChart) {
+      timers.wallets = setInterval(function () {
+        refreshWallets().then(function () { if (visible) render(); });
+      }, 12000);
+      openWalletWs();
+    }
   }
   function stopLoops() {
     Object.keys(timers).forEach(function (k) { clearInterval(timers[k]); });
@@ -569,6 +623,28 @@
     closeWalletWs();
   }
 
+  function chartSources() {
+    var out = [], seen = {};
+    function push(addr, name, color, state, fills, kind) {
+      addr = normAddr(addr);
+      if (!/^0x[a-f0-9]{40}$/.test(addr) || seen[addr] || isHiddenParty(addr) || isHiddenParty(name)) return;
+      seen[addr] = true;
+      out.push({ address: addr, name: name || shortAddr(addr), color: color, state: state, fills: fills || [], kind: kind, muted: !!muted[addr] });
+    }
+    KNOWN.forEach(function (k, i) {
+      if (!k.address) return;
+      var d = knownData[normAddr(k.address)] || {};
+      push(k.address, k.name, COLORS[i % COLORS.length], d.state, d.fills, 'known');
+    });
+    wallets.forEach(function (w) {
+      push(w.address, shortAddr(w.address), w.color, w.state, w.fills, 'tracked');
+    });
+    return out;
+  }
+  function coinMatch(name, want, short) {
+    name = String(name || '');
+    return name === want || name === short || name === 'xyz:' + short;
+  }
   function chartItems(coin) {
     if (!showChart) return { entries: [], fills: [] };
     var c = coin || (opts.getCoin && opts.getCoin());
@@ -576,57 +652,302 @@
     var short = want.indexOf(':') >= 0 ? want.slice(want.indexOf(':') + 1) : want;
     var entries = [];
     var fills = [];
-    wallets.forEach(function (w) {
+    chartSources().forEach(function (w) {
+      if (w.muted) return;
       var list = (w.state && w.state.assetPositions) || [];
       list.forEach(function (p) {
         var pos = p.position || {};
-        var coinName = pos.coin || '';
-        if (coinName !== want && coinName !== short && coinName !== 'xyz:' + short) return;
+        if (!coinMatch(pos.coin, want, short)) return;
         var szi = parseFloat(pos.szi);
         var px = parseFloat(pos.entryPx);
         if (!(px > 0) || !isFinite(szi) || szi === 0) return;
         entries.push({
           address: w.address,
-          label: shortAddr(w.address),
+          label: w.name,
           color: w.color,
           px: px,
+          liq: parseFloat(pos.liquidationPx),
+          lev: pos.leverage && (pos.leverage.value || pos.leverage),
+          upnl: parseFloat(pos.unrealizedPnl),
+          sz: Math.abs(szi),
           side: szi > 0 ? 'long' : 'short'
         });
       });
+      var merged = {};
       (w.fills || []).forEach(function (f) {
-        var coinName = f.coin || '';
-        if (coinName !== want && coinName !== short && coinName !== 'xyz:' + short) return;
+        if (!coinMatch(f.coin, want, short)) return;
         var px = parseFloat(f.px);
+        var sz = parseFloat(f.sz);
         var t = f.time || f.t;
         if (t > 1e12) t = Math.floor(t / 1000);
-        if (!(px > 0)) return;
-        fills.push({
-          address: w.address,
-          color: w.color,
-          px: px,
-          t: t,
-          side: (f.side || '').toLowerCase() === 'b' || (f.side || '').toLowerCase() === 'buy' ? 'buy' : 'sell'
-        });
+        if (!(px > 0) || !(t > 0)) return;
+        var side = (f.side || '').toLowerCase() === 'a' || (f.side || '').toLowerCase() === 'sell' ? 'sell' : 'buy';
+        var key = w.address + '|' + t + '|' + side;
+        var row = merged[key];
+        if (!row) {
+          row = merged[key] = {
+            address: w.address, name: w.name, color: w.color, px: px, t: t, sz: 0, notional: 0,
+            side: side, pnl: 0, dir: f.dir || ''
+          };
+        }
+        row.sz += isFinite(sz) ? sz : 0;
+        row.notional += (isFinite(sz) ? sz : 0) * px;
+        row.px = px;
+        var pnl = parseFloat(f.closedPnl);
+        if (isFinite(pnl)) row.pnl += pnl;
       });
+      Object.keys(merged).forEach(function (k) { fills.push(merged[k]); });
     });
     return { entries: entries, fills: fills };
   }
+  function traderList() {
+    return chartSources().map(function (w) {
+      return { address: w.address, name: w.name, color: w.color, kind: w.kind, muted: w.muted };
+    }).concat(KNOWN.filter(function (k) { return !k.address; }).map(function (k) {
+      return { address: '', name: k.name, color: '#666', kind: 'link', muted: false };
+    }));
+  }
+  function setTraderMuted(addr, off) {
+    addr = normAddr(addr);
+    if (off) muted[addr] = true;
+    else delete muted[addr];
+    saveStore();
+    if (opts.onChartChange) opts.onChartChange();
+  }
+  function setTradesOn(on) {
+    showChart = !!on;
+    saveStore();
+    if (showChart) {
+      closeWalletWs();
+      ensureChartFeeds();
+    } else {
+      stopChartFeeds();
+      if (visible) openWalletWs();
+    }
+    if (opts.onChartChange) opts.onChartChange();
+  }
+  function tradesOn() { return !!showChart; }
+
+  async function refreshKnown(k) {
+    if (!k || !k.address) return;
+    var addr = normAddr(k.address);
+    var slot = knownData[addr] || (knownData[addr] = { state: null, portfolio: null, fills: [], error: '', at: 0 });
+    try {
+      var st = await hlInfo({ type: 'clearinghouseState', user: addr });
+      slot.state = st;
+      slot.error = '';
+      try { slot.portfolio = await hlInfo({ type: 'portfolio', user: addr }); } catch (e) { /* */ }
+      var end = Date.now();
+      var fills = await hlInfo({ type: 'userFillsByTime', user: addr, startTime: end - 14 * 86400e3, endTime: end });
+      slot.fills = Array.isArray(fills) ? fills : [];
+      slot.at = Date.now();
+    } catch (e) {
+      slot.error = 'unavailable';
+    }
+  }
+  async function refreshKnownAll() {
+    await Promise.all(KNOWN.map(function (k) { return refreshKnown(k).catch(function () {}); }));
+    if (opts.onChartChange) opts.onChartChange();
+  }
+  function feedAddresses() {
+    var list = [];
+    chartSources().forEach(function (w) {
+      if (!w.muted) list.push(w.address);
+    });
+    return list.slice(0, MAX_WS);
+  }
+  function closeFeedWs() {
+    if (!feedWs) return;
+    try { feedWs.onmessage = null; feedWs.onopen = null; feedWs.onclose = null; feedWs.onerror = null; feedWs.close(); } catch (e) { /* */ }
+    feedWs = null;
+  }
+  function openFeedWs() {
+    closeFeedWs();
+    if (document.hidden || !showChart) return;
+    var live = feedAddresses();
+    if (!live.length) return;
+    try {
+      feedWs = new WebSocket(HL_WS);
+      feedWs.onopen = function () {
+        live.forEach(function (addr) {
+          try { feedWs.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'userFills', user: addr } })); } catch (e) { /* */ }
+        });
+      };
+      feedWs.onmessage = function (ev) {
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        var d = msg && msg.data;
+        var user = d && (d.user || (d.fills && d.user));
+        var list = (d && d.fills) || (msg && msg.data && msg.channel === 'userFills' && d) || null;
+        if (d && Array.isArray(d) && !d.fills) list = d;
+        if (msg && msg.channel === 'userFills' && d && d.fills) { user = d.user; list = d.fills; }
+        if (d && d.isSnapshot) return;
+        if (!list || !list.length) return;
+        user = normAddr(user || (list[0] && list[0].user));
+        function into(target) {
+          if (!target) return;
+          list.forEach(function (f) { target.unshift(f); });
+          if (target.length > 2500) target.length = 2500;
+        }
+        wallets.forEach(function (w) { if (w.address === user) into(w.fills); });
+        if (knownData[user]) into(knownData[user].fills);
+        if (opts.onChartChange) opts.onChartChange();
+      };
+      feedWs.onclose = function () { feedWs = null; };
+    } catch (e) { feedWs = null; }
+  }
+  function stopChartFeeds() {
+    Object.keys(feedTimers).forEach(function (k) { clearInterval(feedTimers[k]); });
+    feedTimers = {};
+    closeFeedWs();
+  }
+  function ensureChartFeeds() {
+    if (!showChart || document.hidden) { stopChartFeeds(); return; }
+    if (feedTimers.poll) return;
+    function tick() {
+      var jobs = [refreshKnownAll()];
+      if (wallets.length) jobs.push(refreshWallets());
+      return Promise.all(jobs).then(function () { if (visible) render(); }).catch(function () {});
+    }
+    tick();
+    feedTimers.poll = setInterval(tick, 15000);
+    openFeedWs();
+  }
+  function onPageVis(hidden) {
+    if (hidden) stopChartFeeds();
+    else if (showChart) ensureChartFeeds();
+  }
+  function renderKnown() {
+    var box = $('holdKnownBody');
+    if (!box) return;
+    box.innerHTML = KNOWN.map(function (k) {
+      var addr = k.address ? normAddr(k.address) : '';
+      var d = addr ? (knownData[addr] || {}) : {};
+      var inTrack = addr && wallets.some(function (w) { return w.address === addr; });
+      var st = d.state || {};
+      var ms = st.marginSummary || {};
+      var av = parseFloat(ms.accountValue);
+      var month = windowPnl(d.portfolio, 'perpMonth');
+      if (month == null) month = windowPnl(d.portfolio, 'month');
+      var all = windowPnl(d.portfolio, 'perpAllTime');
+      if (all == null) all = windowPnl(d.portfolio, 'allTime');
+      var posHtml = '';
+      (st.assetPositions || []).forEach(function (p) {
+        var pos = p.position || {};
+        var szi = parseFloat(pos.szi);
+        if (!isFinite(szi) || szi === 0) return;
+        var side = szi > 0 ? 'Long' : 'Short';
+        var lev = pos.leverage && (pos.leverage.value || pos.leverage);
+        posHtml += '<div class="known-pos ' + (szi > 0 ? 'up' : 'dn') + '">' +
+          '<b>' + side + ' ' + esc(pos.coin || '') + '</b>' +
+          '<span>' + Math.abs(szi).toLocaleString('en-US', { maximumFractionDigits: 4 }) + ' @ ' + fmtPx(parseFloat(pos.entryPx)) +
+          (lev ? (' · ' + lev + 'x') : '') +
+          (pos.liquidationPx ? (' · liq ' + fmtPx(parseFloat(pos.liquidationPx))) : '') +
+          (pos.unrealizedPnl != null ? (' · uPnL ' + fmtUsd(parseFloat(pos.unrealizedPnl))) : '') +
+          '</span></div>';
+      });
+      var links = '';
+      if (addr) {
+        links += '<a href="https://hypurrscan.io/address/' + addr + '" target="_blank" rel="noopener">Hypurrscan</a>';
+        links += '<a href="https://hyperdash.info/trader/' + addr + '" target="_blank" rel="noopener">HyperDash</a>';
+      }
+      if (k.x) links += '<a href="' + esc(k.x) + '" target="_blank" rel="noopener">X</a>';
+      if (k.links && k.links.fomo) links += '<a href="' + esc(k.links.fomo) + '" target="_blank" rel="noopener">fomo.family</a>';
+      var btn = '';
+      if (addr && !inTrack) btn = '<button type="button" class="hold-add" data-watch="' + addr + '">Add to my tracker</button>';
+      else if (addr && inTrack) btn = '<span class="hold-in">In your tracker</span>';
+      return '<div class="known-card">' +
+        '<div class="known-top"><b>' + esc(k.name) + '</b>' +
+          (addr ? '<span class="known-addr">' + esc(shortAddr(addr)) + '</span>' : '<span class="known-addr">no public address</span>') +
+        '</div>' +
+        (d.error ? '<div class="hold-empty">Live data unavailable.</div>' : '') +
+        (addr && !d.error && d.state ? '<div class="known-stats">' +
+          '<span>Equity <b>' + fmtUsd(av) + '</b></span>' +
+          (month != null ? '<span>30d PnL <b class="' + (month >= 0 ? 'up' : 'dn') + '">' + fmtUsd(month) + '</b></span>' : '') +
+          (all != null ? '<span>All-time <b class="' + (all >= 0 ? 'up' : 'dn') + '">' + fmtUsd(all) + '</b></span>' : '') +
+        '</div>' : '') +
+        (posHtml || (addr && !d.error && d.state ? '<div class="hold-empty">No open positions.</div>' : '')) +
+        '<p class="known-note">' + esc(k.note) + '</p>' +
+        '<div class="known-links">' + links + btn + '</div></div>';
+    }).join('');
+  }
+  function renderLiqMap() {
+    var box = $('holdLiqBody');
+    if (!box) return;
+    var items = [];
+    var c = opts.getCoin && opts.getCoin();
+    var want = (c && c.hl && c.hl.coin) || (c && (c.name || c.id)) || '';
+    var short = want.indexOf(':') >= 0 ? want.slice(want.indexOf(':') + 1) : want;
+    var mark = 0;
+    chartSources().forEach(function (w) {
+      (w.state && w.state.assetPositions || []).forEach(function (p) {
+        var pos = p.position || {};
+        if (!coinMatch(pos.coin, want, short)) return;
+        var liq = parseFloat(pos.liquidationPx);
+        var szi = parseFloat(pos.szi);
+        if (!(liq > 0) || !szi) return;
+        mark = mark || parseFloat(pos.positionValue) / Math.abs(szi);
+        items.push({ name: w.name, color: w.color, liq: liq, side: szi > 0 ? 'long' : 'short' });
+      });
+    });
+    if (!items.length) {
+      box.innerHTML = '<div class="hold-empty">No liquidation prices on ' + esc(coinSymbol()) + ' among known or tracked wallets. A full market map lives on <a href="https://hyperdash.info/" target="_blank" rel="noopener">HyperDash</a>.</div>';
+      return;
+    }
+    var lo = items[0].liq, hi = items[0].liq;
+    items.forEach(function (e) { if (e.liq < lo) lo = e.liq; if (e.liq > hi) hi = e.liq; });
+    /* include a mid if we can from first wallet markPx-ish: use average of liqs ± 1% at least */
+    var mid = (lo + hi) / 2;
+    lo = lo * 0.998; hi = hi * 1.002;
+    if (hi <= lo) { hi = lo + 1; }
+    function pct(x) { return ((x - lo) / (hi - lo) * 100).toFixed(2); }
+    var html = '<div class="liq-track">';
+    items.forEach(function (e) {
+      html += '<i class="liq-tick ' + e.side + '" style="left:' + pct(e.liq) + '%;background:' + e.color + '" title="' + esc(e.name) + ' liq ' + fmtPx(e.liq) + '"></i>';
+    });
+    html += '</div><div class="liq-labs"><span>' + fmtPx(lo) + '</span><span>' + fmtPx(hi) + '</span></div>';
+    html += '<div class="liq-leg">' + items.map(function (e) {
+      return '<span><i style="background:' + e.color + '"></i>' + esc(e.name) + ' · ' + e.side + ' liq ' + fmtPx(e.liq) + '</span>';
+    }).join('') + ' · <a href="https://hyperdash.info/" target="_blank" rel="noopener">Full map on HyperDash</a></div>';
+    box.innerHTML = html;
+  }
+  function renderSources() {
+    var box = $('holdSources');
+    if (!box) return;
+    var rows = [
+      ['HyperDash', 'https://hyperdash.info/', 'Top traders, positions, liquidation map — linked (no public browser API).'],
+      ['CoinGlass', 'https://www.coinglass.com/hyperliquid', 'Whale feed & long/short — official API needs a key; we show the public CoinBoss feed live instead.'],
+      ['Hypurrscan', 'https://hypurrscan.io/', 'Wallet explorer — linked from each card; live positions use the Hyperliquid API.'],
+      ['AlphaYou', 'https://app.alphayou.net/', 'Known-trader cards — iframe and API blocked in the browser, so this is a link.'],
+      ['fomo · hugewin', 'https://fomo.family/profile/hugewin', 'Profile linked; no public Hyperliquid address confirmed. Chart markers below copy their buy/sell-on-chart idea.'],
+      ['Lookonchain', 'https://x.com/lookonchain', 'Whale alerts on X — profile link.'],
+      ['EmberCN', 'https://x.com/EmberCN', 'Whale alerts on X — profile link.'],
+      ['Yu Jin', 'https://x.com/ai_9684xtpa', 'Whale alerts on X — profile link.']
+    ];
+    box.innerHTML = '<div class="hold-h">Sources</div><div class="src-grid">' + rows.map(function (r) {
+      return '<a class="src-chip" href="' + r[1] + '" target="_blank" rel="noopener"><b>' + r[0] + '</b><span>' + r[2] + '</span></a>';
+    }).join('') + '</div>';
+  }
 
   function setCoin() {
-    if (!visible) return;
-    Promise.all([loadLs(), loadWhales(), loadPos(), loadTape()]).then(function () { if (visible) render(); });
-    if (visible && opts.onChartChange) opts.onChartChange();
+    if (visible) {
+      Promise.all([loadLs(), loadWhales(), loadPos(), loadTape()]).then(function () { if (visible) render(); });
+    }
+    if (showChart) ensureChartFeeds();
+    if (opts.onChartChange) opts.onChartChange();
   }
 
   function show() {
     visible = true;
     render();
     startLoops();
+    if (showChart) ensureChartFeeds();
     loadFng().catch(function () {});
   }
   function hide() {
     visible = false;
     stopLoops();
+    if (showChart) ensureChartFeeds();
   }
 
   function init(o) {
@@ -640,6 +961,12 @@
     hide: hide,
     setCoin: setCoin,
     chartItems: chartItems,
-    addWallet: addWallet
+    addWallet: addWallet,
+    setTradesOn: setTradesOn,
+    tradesOn: tradesOn,
+    traderList: traderList,
+    setTraderMuted: setTraderMuted,
+    ensureChartFeeds: ensureChartFeeds,
+    onPageVis: onPageVis
   };
 })(window);

@@ -1704,7 +1704,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129t';
+    return (m && m[1]) || '20261129u';
   })();
   const featureWait = {};
   function featureSrc(file) {
@@ -1739,8 +1739,7 @@
       getCoin: function () { return currentCoin(); },
       toast: toast,
       onChartChange: function () {
-        renderDrawings();
-        renderOverlay();
+        requestDecorPaint();
       }
     });
   }
@@ -4797,6 +4796,7 @@
       renderDrawings();
       renderSessionMarks();
       if (crosshair) renderCrosshair();
+      paintWalTrades();
     });
   }
   function refreshDecorAfterLayout() {
@@ -5293,8 +5293,7 @@
     const w = host.clientWidth, h = host.clientHeight;
     if (!(w > 0 && h > 0)) { if (host.innerHTML) host.innerHTML = ''; return; }
     const draws = coinDraws();
-    const maybeHolders = !!(window.TDHolders && typeof TDHolders.chartItems === 'function');
-    if (!draws.length && !measure && !maybeHolders) {
+    if (!draws.length && !measure) {
       if (host.innerHTML) host.innerHTML = '';
       return;
     }
@@ -5314,40 +5313,171 @@
     });
     if (measure && measure.a && measure.b) svg += measureSvg(measure, w, h);
     let extra = '';
-    if (window.TDHolders && typeof TDHolders.chartItems === 'function') {
-      const items = TDHolders.chartItems(currentCoin()) || {};
-      (items.entries || []).forEach(function (e) {
-        let y = yAt(e.px);
-        let off = '';
-        if (y == null && series && h > 0) {
-          const pTop = series.coordinateToPrice(0);
-          const pBot = series.coordinateToPrice(h);
-          if (pTop != null && pBot != null) {
-            const hi = Math.max(pTop, pBot), lo = Math.min(pTop, pBot);
-            if (e.px >= hi) { y = 28; off = ' ↑'; }
-            else if (e.px <= lo) { y = h - 10; off = ' ↓'; }
-          }
-        } else if (y != null) {
-          if (y < 4) { y = 28; off = ' ↑'; }
-          else if (y > h - 4) { y = h - 10; off = ' ↓'; }
-        }
-        if (y == null) return;
-        svg += '<line class="wal-mark" x1="0" y1="' + y + '" x2="' + (w - 48) + '" y2="' + y + '" stroke="' + e.color + '" stroke-width="1.2" stroke-dasharray="4 3"/>';
-        extra += '<div class="wal-lab" style="top:' + y + 'px;background:' + e.color + '">' + e.label + ' · ' + (e.side || '') + ' @ ' + fmtPrice(e.px, false, currentCoin()) + off + '</div>';
-      });
-      (items.fills || []).forEach(function (f) {
-        const x = (f.t ? xAtTime(f.t) : null), y = yAt(f.px);
-        if (x == null || y == null) return;
-        const up = (f.side === 'buy' || f.side === 'B' || f.side === 'long');
-        const col = f.color || (up ? '#00ff9c' : '#ff4d6a');
-        const dy = up ? 7 : -7;
-        svg += '<polygon points="' + x + ',' + (y + dy) + ' ' + (x - 5) + ',' + y + ' ' + (x + 5) + ',' + y + '" fill="' + col + '"/>';
-      });
-    }
     svg += '</svg>';
     if (measure && measure.a && measure.b) extra += measureLabelHtml(measure, w, h);
     host.innerHTML = svg + extra;
     if (window.TDFootprint && (!TDFootprint.isActive || TDFootprint.isActive())) TDFootprint.paint();
+  }
+
+  function paintWalTrades() {
+    const host = (typeof mcLayer === 'function' ? mcLayer('wal') : $('walTrades'));
+    if (!host) return;
+    if (!window.TDHolders || typeof TDHolders.chartItems !== 'function' || (TDHolders.tradesOn && !TDHolders.tradesOn())) {
+      if (host.innerHTML) host.innerHTML = '';
+      return;
+    }
+    const w = host.clientWidth, h = host.clientHeight;
+    if (!(w > 0 && h > 0) || !series || !chart) { if (host.innerHTML) host.innerHTML = ''; return; }
+    const items = TDHolders.chartItems(currentCoin()) || {};
+    let tFrom = null, tTo = null;
+    try {
+      const vr = chart.timeScale().getVisibleRange();
+      if (vr) { tFrom = vr.from; tTo = vr.to; }
+    } catch (e) { /* */ }
+    let fills = (items.fills || []).filter(function (f) {
+      if (tFrom != null && f.t < tFrom) return false;
+      if (tTo != null && f.t > tTo) return false;
+      const x = xAtTimeOrNear(f.t), y = yAt(f.px);
+      if (x == null || y == null || y < -20 || y > h + 20) return false;
+      f._x = x; f._y = y;
+      return true;
+    });
+    if (fills.length > 250) {
+      fills = fills.slice().sort(function (a, b) { return (b.notional || 0) - (a.notional || 0); }).slice(0, 250);
+    }
+    (function stagger() {
+      const buckets = {};
+      fills.forEach(function (f) {
+        const key = Math.round(f._x / 10) + '|' + Math.round(f._y / 10);
+        const n = buckets[key] || 0;
+        buckets[key] = n + 1;
+        if (!n) return;
+        const ang = n * 2.15, off = 6 + Math.min(n, 8) * 3;
+        f._x += Math.cos(ang) * off;
+        f._y += Math.sin(ang) * off;
+      });
+    })();
+    const notionals = fills.map(function (f) { return f.notional || 0; }).filter(function (n) { return n > 0; }).sort(function (a, b) { return a - b; });
+    const med = notionals.length ? notionals[Math.floor(notionals.length / 2)] : 1;
+    function rad(f) {
+      const n = f.notional || 0;
+      if (!(n > 0) || !(med > 0)) return 5;
+      const r = 5 + Math.sqrt(n / med) * 4;
+      return Math.max(4, Math.min(16, r));
+    }
+    let svg = '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">';
+    let extra = '';
+    (items.entries || []).forEach(function (e) {
+      const y = yAt(e.px);
+      if (y == null || y < 2 || y > h - 2) return;
+      svg += '<line x1="0" y1="' + y + '" x2="' + (w - 48) + '" y2="' + y + '" stroke="' + e.color + '" stroke-width="1.1" stroke-dasharray="4 3" pointer-events="none"/>';
+      extra += '<div class="wal-lab" style="top:' + y + 'px;background:' + e.color + '">' + escHtml(e.label) + ' · ' + (e.side || '') + ' @ ' + fmtPrice(e.px, false, currentCoin()) + '</div>';
+    });
+    fills.forEach(function (f, i) {
+      const x = f._x, y = f._y, r = rad(f);
+      if (x == null || y == null) return;
+      const col = f.side === 'sell' ? '#ff4d6a' : '#00ff9c';
+      svg += '<circle class="wal-fill" data-fi="' + i + '" cx="' + x + '" cy="' + y + '" r="' + r + '" fill="' + col + '" fill-opacity="0.85" stroke="#0b0b0f" stroke-width="1"/>';
+    });
+    svg += '</svg>';
+    extra += '<div class="wal-tip" id="walTip" hidden></div>';
+    host.innerHTML = svg + extra;
+    host._walFills = fills;
+    if (!host._walBound) {
+      host._walBound = true;
+      host.addEventListener('pointermove', function (ev) {
+        const t = ev.target && ev.target.closest && ev.target.closest('.wal-fill');
+        const tip = host.querySelector('.wal-tip');
+        if (!t || !tip) { if (tip) tip.hidden = true; return; }
+        const f = (host._walFills || [])[Number(t.getAttribute('data-fi'))];
+        if (!f) { tip.hidden = true; return; }
+        const r = host.getBoundingClientRect();
+        tip.hidden = false;
+        tip.style.left = Math.max(8, Math.min(r.width - 180, ev.clientX - r.left + 10)) + 'px';
+        tip.style.top = Math.max(8, ev.clientY - r.top - 12) + 'px';
+        const when = (function () {
+          try {
+            return tzFormatter({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(f.t * 1000));
+          } catch (e) { return ''; }
+        })();
+        tip.innerHTML = '<b>' + escHtml(f.name || shortWallet(f.address)) + '</b> · <span class="' + (f.side === 'sell' ? 'dn' : 'up') + '">' + (f.side === 'sell' ? 'Sell' : 'Buy') + '</span>' +
+          (f.dir ? ' · ' + escHtml(f.dir) : '') +
+          '<div>' + fmtPrice(f.px, true, currentCoin()) + (f.sz > 0 ? ' · ' + trimFixed(f.sz, 6) : '') +
+          (f.notional > 0 ? ' · ' + fmtUsd(f.notional) : '') + '</div>' +
+          (f.pnl ? '<div class="' + (f.pnl >= 0 ? 'up' : 'dn') + '">Closed PnL ' + fmtUsd(f.pnl, true) + '</div>' : '') +
+          (when ? '<div class="muted">' + when + '</div>' : '');
+      });
+      host.addEventListener('pointerleave', function () {
+        const tip = host.querySelector('.wal-tip');
+        if (tip) tip.hidden = true;
+      });
+    }
+  }
+  function shortWallet(a) {
+    a = String(a || '');
+    return a.length > 12 ? a.slice(0, 6) + '…' + a.slice(-4) : a;
+  }
+  function escHtml(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (ch) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+    });
+  }
+  function renderWalTradesMenu() {
+    const menu = $('walTradesMenu');
+    if (!menu || !window.TDHolders || typeof TDHolders.traderList !== 'function') return;
+    const on = !TDHolders.tradesOn || TDHolders.tradesOn();
+    const rows = TDHolders.traderList() || [];
+    menu.innerHTML = '<label class="wal-menu-on"><input type="checkbox" id="walTradesOn"' + (on ? ' checked' : '') + '> Wallet trades</label>' +
+      (rows.length ? rows.map(function (r) {
+        if (r.kind === 'link') return '<div class="wal-menu-row muted">' + escHtml(r.name) + ' · no public address</div>';
+        return '<label class="wal-menu-row"><input type="checkbox" data-mute="' + r.address + '"' + (r.muted ? '' : ' checked') + (on ? '' : ' disabled') + '>' +
+          '<i style="background:' + r.color + '"></i>' + escHtml(r.name) + '</label>';
+      }).join('') : '<div class="wal-menu-row muted">No wallets yet. Add one in Holders.</div>') +
+      '<button type="button" class="wal-menu-link" id="walOpenHolders">Open Holders</button>';
+  }
+  function bindWalTradesUi() {
+    const btn = $('btnWalTrades');
+    const menu = $('walTradesMenu');
+    if (!btn || btn._bound) return;
+    btn._bound = true;
+    function syncBtn() {
+      const on = window.TDHolders && TDHolders.tradesOn ? TDHolders.tradesOn() : true;
+      btn.classList.toggle('on', !!on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const open = menu && menu.hidden;
+      if (menu) menu.hidden = !open;
+      if (open) {
+        const go = function () { renderWalTradesMenu(); syncBtn(); };
+        if (window.TDHolders) go();
+        else if (typeof ensureFeature === 'function') ensureFeature('holders').then(go);
+      }
+    });
+    document.addEventListener('click', function (ev) {
+      if (!menu || menu.hidden) return;
+      if (menu.contains(ev.target) || ev.target === btn) return;
+      menu.hidden = true;
+    });
+    if (menu) menu.addEventListener('change', function (ev) {
+      const t = ev.target;
+      if (!t || !window.TDHolders) return;
+      if (t.id === 'walTradesOn') TDHolders.setTradesOn(t.checked);
+      const addr = t.getAttribute && t.getAttribute('data-mute');
+      if (addr && TDHolders.setTraderMuted) TDHolders.setTraderMuted(addr, !t.checked);
+      renderWalTradesMenu();
+      syncBtn();
+      requestDecorPaint();
+    });
+    if (menu) menu.addEventListener('click', function (ev) {
+      if (ev.target && ev.target.id === 'walOpenHolders') {
+        menu.hidden = true;
+        if (typeof setView === 'function') setView('holders');
+      }
+    });
+    syncBtn();
   }
 
   function tickSizeOf(px) {
@@ -5910,8 +6040,10 @@
         if (obTimer) { clearTimeout(obTimer); obTimer = 0; }
         pendingTick = null;
         if (window.TDFootprint && typeof TDFootprint.pause === 'function') TDFootprint.pause();
+        if (window.TDHolders && typeof TDHolders.onPageVis === 'function') TDHolders.onPageVis(true);
       } else {
         if (window.TDFootprint && typeof TDFootprint.resume === 'function') TDFootprint.resume();
+        if (window.TDHolders && typeof TDHolders.onPageVis === 'function') TDHolders.onPageVis(false);
         requestDecorPaint();
         scheduleHead();
         scheduleDecor();
@@ -6094,11 +6226,13 @@
       if (which === 'draw' && p.draw) return p.draw;
       if (which === 'sess' && p.sess) return p.sess;
       if (which === 'vp' && p.vp) return p.vp;
+      if (which === 'wal' && p.wal) return p.wal;
     }
     if (which === 'overlay') return $('chartOverlay');
     if (which === 'draw') return $('chartDraw');
     if (which === 'sess') return $('sessMarks');
     if (which === 'vp') return $('vpLayer');
+    if (which === 'wal') return $('walTrades');
     return $(which);
   }
   function paintOtherPaneDecor() {
@@ -6110,7 +6244,7 @@
       decorPane = p;
       chart = p.chart; series = p.series; bars = p.bars || [];
       state.coin = p.coin; state.platform = p.platform; state.tf = p.tf;
-      try { renderOverlay(); renderDrawings(); if (typeof renderPaneDecor === 'function') renderPaneDecor(p); } catch (e) { /* */ }
+      try { renderOverlay(); renderDrawings(); paintWalTrades(); if (typeof renderPaneDecor === 'function') renderPaneDecor(p); } catch (e) { /* */ }
     });
     decorPane = null;
     chart = snap.chart; series = snap.series; bars = snap.bars;
@@ -6362,6 +6496,7 @@
         '<div class="sess-marks" aria-hidden="true"></div>' +
         '<div class="chart-overlay"></div>' +
         '<div class="chart-draw"></div>' +
+        '<div class="wal-trades"></div>' +
         '<div class="vp-layer"></div>';
       grid.appendChild(el);
     }
@@ -6373,7 +6508,8 @@
     const draw = i === 0 ? $('chartDraw') : el.querySelector('.chart-draw');
     const sess = i === 0 ? $('sessMarks') : el.querySelector('.sess-marks');
     const vp = i === 0 ? $('vpLayer') : el.querySelector('.vp-layer');
-    return { el: el, host: host, overlay: overlay, draw: draw, sess: sess, vp: vp };
+    const wal = i === 0 ? $('walTrades') : el.querySelector('.wal-trades');
+    return { el: el, host: host, overlay: overlay, draw: draw, sess: sess, vp: vp, wal: wal };
   }
 
   function destroyPaneChart(pane) {
@@ -6989,9 +7125,26 @@
     window.addEventListener('message', onCalcMessage);
     consumeHandoff();
     bindChartUi();
+    bindWalTradesUi();
     rebuildVenueIndex();
     if (isDesktop()) loadChart();
     subscribeLive();
+    (function bootWalletTrades() {
+      function start() {
+        try {
+          const raw = JSON.parse(localStorage.getItem('td-hl-wallets-v1') || '{}');
+          if (raw && raw.showChart === false) return;
+        } catch (e) { /* */ }
+        if (typeof ensureFeature !== 'function') return;
+        ensureFeature('holders').then(function () {
+          if (window.TDHolders && TDHolders.ensureChartFeeds) TDHolders.ensureChartFeeds();
+          if (typeof bindWalTradesUi === 'function') bindWalTradesUi();
+          if (typeof requestDecorPaint === 'function') requestDecorPaint();
+        }).catch(function () {});
+      }
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(start, { timeout: 2500 });
+      else setTimeout(start, 1400);
+    })();
     if (typeof initMultiChart === 'function') initMultiChart();
     setInterval(() => { if (!document.hidden) refreshDayChange(); }, 30000);
     setInterval(() => {
