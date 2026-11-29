@@ -57,6 +57,7 @@ body {
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; }
 input { background: transparent; border: 0; outline: none; width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+input[type="checkbox"], input[type="radio"] { width: auto; min-width: 0; accent-color: #fff; }
 input[type="text"], input[type="number"], input[type="search"] { font-size: 16px; }
 input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
@@ -1647,13 +1648,14 @@ body.multi-chart .chart-pane .trade-tip { pointer-events: none; }
   padding: 8px; border-radius: 8px; background: #12121a; border: 1px solid #2a2a3a;
   box-shadow: 0 10px 30px rgba(0,0,0,.5); pointer-events: auto; text-align: left;
 }
-.wal-menu-on, .wal-menu-row, .wal-trades-menu label, .hold-chk {
-  display: flex; align-items: center; justify-content: flex-start !important; gap: 8px;
-  padding: 4px 2px; box-sizing: border-box;
-  font-size: 11px; font-weight: 700; color: #ddd; white-space: nowrap;
+.wal-trades-menu label {
+  display: flex; align-items: center; justify-content: flex-start;
+  gap: 8px; padding: 4px 2px; margin: 0; width: 100%;
+  box-sizing: border-box; font-size: 11px; font-weight: 700; color: #ddd;
+  white-space: nowrap; text-align: left;
 }
-.wal-trades-menu input, .hold-chk input { flex: none; margin: 0; }
-.hold-chk { padding: 0 10px 8px; white-space: normal; font-size: 11px; }
+.wal-trades-menu input { flex: 0 0 auto; width: auto; margin: 0; }
+.wal-trades-menu span { flex: 1 1 auto; min-width: 0; text-align: left; }
 .wal-menu-on { border-bottom: 1px solid #1c1c28; margin-bottom: 4px; padding-bottom: 6px; }
 .wal-menu-row i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .wal-menu-row.muted { color: #6a6a80; font-weight: 600; }

@@ -1704,7 +1704,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129u';
+    return (m && m[1]) || '20261129v';
   })();
   const featureWait = {};
   function featureSrc(file) {
@@ -5427,11 +5427,11 @@
     if (!menu || !window.TDHolders || typeof TDHolders.traderList !== 'function') return;
     const on = !TDHolders.tradesOn || TDHolders.tradesOn();
     const rows = TDHolders.traderList() || [];
-    menu.innerHTML = '<label class="wal-menu-on"><input type="checkbox" id="walTradesOn"' + (on ? ' checked' : '') + '> Wallet trades</label>' +
+    menu.innerHTML = '<label class="wal-menu-on"><input type="checkbox" id="walTradesOn"' + (on ? ' checked' : '') + '><span>Wallet trades</span></label>' +
       (rows.length ? rows.map(function (r) {
         if (r.kind === 'link') return '<div class="wal-menu-row muted">' + escHtml(r.name) + ' · no public address</div>';
         return '<label class="wal-menu-row"><input type="checkbox" data-mute="' + r.address + '"' + (r.muted ? '' : ' checked') + (on ? '' : ' disabled') + '>' +
-          '<i style="background:' + r.color + '"></i>' + escHtml(r.name) + '</label>';
+          '<i style="background:' + r.color + '"></i><span>' + escHtml(r.name) + '</span></label>';
       }).join('') : '<div class="wal-menu-row muted">No wallets yet. Add one in Holders.</div>') +
       '<button type="button" class="wal-menu-link" id="walOpenHolders">Open Holders</button>';
   }
