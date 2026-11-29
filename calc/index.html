@@ -10,7 +10,7 @@
   <link rel="icon" type="image/svg+xml" href="icons/favicon.svg?v=20261124e" />
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png?v=20261124e" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=20261124e" />
-  <link rel="stylesheet" href="app.css?v=20261129c" />
+  <link rel="stylesheet" href="app.css?v=20261129d" />
 </head>
 <body>
   <div class="shell">
@@ -56,7 +56,7 @@
         </div>
       </header>
       <div class="mkt-search-wrap" id="mktSearchWrap">
-        <input id="mktSearch" type="search" placeholder="Search markets" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search markets" />
+        <input id="mktSearch" type="search" placeholder="Search markets (Ctrl+K)" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search markets" />
       </div>
       <div class="platforms" role="tablist" aria-label="Platform">
         <button type="button" id="btnAster" class="on">Aster</button>
@@ -306,13 +306,48 @@
     <button type="button" class="save-btn" id="btnSetDone">Done</button>
   </div>
 
+
+  <div id="mktPickerScrim" class="mkt-picker-scrim" hidden>
+    <div id="mktPicker" class="mkt-picker" role="dialog" aria-modal="true" aria-label="Search markets">
+      <div class="mkt-picker-search">
+        <input id="mktPickerQ" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search markets" />
+        <kbd class="mkt-picker-esc">Esc</kbd>
+      </div>
+      <div class="mkt-picker-tabs" id="mktPickerTabs" role="tablist">
+        <button type="button" data-ptab="fav" class="on">Favorites</button>
+        <button type="button" data-ptab="all">All</button>
+        <button type="button" data-ptab="perps">Perps</button>
+        <button type="button" data-ptab="crypto">Crypto</button>
+        <button type="button" data-ptab="tradfi">Tradfi</button>
+        <button type="button" data-ptab="hip3">HIP-3</button>
+      </div>
+      <div class="mkt-picker-table-wrap">
+        <table class="mkt-picker-table">
+          <thead>
+            <tr>
+              <th class="star" data-sort="fav" title="Favorites"></th>
+              <th data-sort="name">Market</th>
+              <th class="num" data-sort="px">Last Price</th>
+              <th class="num" data-sort="chg">24h Change</th>
+              <th class="num" data-sort="fund">8h Funding</th>
+              <th class="num" data-sort="volume">Volume</th>
+              <th class="num" data-sort="oi">Open Interest</th>
+            </tr>
+          </thead>
+          <tbody id="mktPickerBody"></tbody>
+        </table>
+      </div>
+      <div class="mkt-picker-foot" id="mktPickerFoot"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
   <script type="module" src="sync.js?v=20261124a"></script>
   <script src="venues-snapshot.js?v=20261127a"></script>
-  <script src="info-data.js?v=20261129c"></script>
-  <script src="info.js?v=20261129c"></script>
-  <script src="app.js?v=20261129c"></script>
+  <script src="info-data.js?v=20261129d"></script>
+  <script src="info.js?v=20261129d"></script>
+  <script src="app.js?v=20261129d"></script>
 </body>
 </html>
