@@ -353,6 +353,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   overflow-x: hidden;
   overflow-y: auto;
 }
+.sheet > * { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .sheet-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
 .sheet-title { font-size: 18px; font-weight: 800; }
 .sheet-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
@@ -400,11 +401,12 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 }
 
 .lev-block { display: block; margin: 6px 0 10px; }
-.slider-wrap { position: relative; padding-top: 22px; overflow-x: clip; }
+.slider-wrap { position: relative; padding-top: 22px; overflow: visible; }
 .lev-pill {
   position: absolute; top: 0; transform: translateX(-50%);
   background: #fff; color: #111; font-size: 11px; font-weight: 800;
   border-radius: 999px; padding: 2px 8px; pointer-events: none; min-width: 36px; text-align: center;
+  box-sizing: border-box; white-space: nowrap;
 }
 input[type=range] { width: 100%; accent-color: #fff; height: 28px; }
 .max-line { font-size: 11px; color: var(--muted); margin-top: 4px; min-height: 16px; }
@@ -413,9 +415,15 @@ input[type=range] { width: 100%; accent-color: #fff; height: 28px; }
 .flash-max { animation: flashMax .55s ease; }
 @keyframes flashMax { 0%,100% { background: transparent; } 30% { background: rgba(246,70,93,.2); } }
 
-.liq-row { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--muted); padding: 4px 0 8px; }
-.liq-row b { color: #fb923c; font-variant-numeric: tabular-nums; margin-left: auto; }
+.liq-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--muted); padding: 4px 0 8px; min-width: 0; }
+.liq-row b { color: #fb923c; font-variant-numeric: tabular-nums; margin-left: auto; min-width: 0; }
+#estLiqPct { font-variant-numeric: tabular-nums; min-width: 0; }
 .liq-alert { background: rgba(246,70,93,.12); color: var(--red-text); border-radius: 8px; padding: 8px 10px; font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+.amt-sub, .amt-max, .max-line, .liq-alert, .tpsl-sum, .pnl-line {
+  overflow-wrap: anywhere; word-break: break-word; min-width: 0;
+}
+.pcts { min-width: 0; }
+.pcts button { min-width: 0; padding: 0 4px; }
 
 .add-tpsl {
   width: 100%; border: 1px dashed #2a2a2a; border-radius: 10px; padding: 10px;

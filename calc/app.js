@@ -812,11 +812,14 @@
     if (state.margin > freeMargin() + 1e-8) return 'Not enough available margin.';
     return '';
   }
-  function enforceVenueLimits({ flash } = {}) {
+  function enforceVenueLimits({ flash, prefer } = {}) {
     let downgraded = false;
     const intended = (state.margin || 0) * (state.lev || 1);
     const allowed = maxLevForNotional(intended);
-    if (state.lev > allowed) {
+    /* When the trader picks a higher leverage, keep that leverage (up to
+       the market max) and shrink margin to the venue bracket instead of
+       silently lowering the advertised max. */
+    if (prefer !== 'leverage' && state.lev > allowed) {
       state.lev = allowed;
       downgraded = true;
       if (flash) flashMarginMax('Max ' + allowed + 'x at this size');
@@ -1704,7 +1707,7 @@
   const SCRIPT_VER = (function () {
     const s = document.querySelector('script[src*="app.js"]');
     const m = s && /[?&]v=([^&]+)/.exec(s.src);
-    return (m && m[1]) || '20261129v';
+    return (m && m[1]) || '20261202a';
   })();
   const featureWait = {};
   function featureSrc(file) {
@@ -3500,6 +3503,34 @@
     if ($('btnMexc')) $('btnMexc').classList.toggle('on', isMexc());
   }
 
+  function placeLevPill(max) {
+    const pill = $('levPill');
+    if (!pill) return;
+    pill.textContent = state.lev + 'x';
+    const wrap = pill.parentElement;
+    const top = Number(max != null ? max : ( $('levRange') && $('levRange').max ) || levMax());
+    const pct = !(top > 1) ? 0 : (state.lev - 1) / (top - 1);
+    if (!wrap || wrap.clientWidth <= 0) {
+      pill.style.left = (pct * 100) + '%';
+      return;
+    }
+    /* Center on the thumb, but clamp so the bubble never clips at 1x or max. */
+    const wrapW = wrap.clientWidth;
+    const half = Math.max(1, (pill.offsetWidth || 36) / 2);
+    const clamped = Math.max(half, Math.min(wrapW - half, pct * wrapW));
+    pill.style.left = clamped + 'px';
+  }
+  function bindLevPillResize() {
+    const wrap = $('levPill') && $('levPill').parentElement;
+    if (!wrap || wrap._tdLevRo) return;
+    const place = function () { placeLevPill(levMax()); };
+    if (typeof ResizeObserver !== 'undefined') {
+      wrap._tdLevRo = new ResizeObserver(function () { place(); });
+      wrap._tdLevRo.observe(wrap);
+    }
+    window.addEventListener('resize', place);
+  }
+
   function renderOrder() {
     const c = currentCoin();
     const sideWord = state.side === 'short' ? 'Short' : 'Long';
@@ -3525,15 +3556,10 @@
       $('amtSub').textContent = 'Margin ' + fmtUsd(state.margin || 0) + ' · Position ' + fmtUsd(posNotional) + qtyBit;
     }
     if ($('amtBox')) $('amtBox').classList.toggle('on', !!state.amountOn);
-    const max = effectiveLevMax();
+    const max = levMax();
     const range = $('levRange');
     if (range) { range.max = String(max); range.value = String(state.lev); }
-    const pill = $('levPill');
-    if (pill) {
-      pill.textContent = state.lev + 'x';
-      const pct = max <= 1 ? 0 : (state.lev - 1) / (max - 1);
-      pill.style.left = (pct * 100) + '%';
-    }
+    placeLevPill(max);
     if ($('maxHint')) $('maxHint').textContent = 'max ' + max + 'x';
     const lim = sizeLimit();
     const over = wouldExceedLimit();
@@ -3679,7 +3705,7 @@
 
   function setLev(v) {
     state.lev = clampLev(v);
-    enforceVenueLimits({ flash: true });
+    enforceVenueLimits({ flash: true, prefer: 'leverage' });
     saveCalc();
     renderOrder();
   }
@@ -3896,6 +3922,7 @@
       });
     }
     $('levRange').addEventListener('input', () => setLev($('levRange').value));
+    bindLevPillResize();
     $('btnAddTpsl').onclick = () => { state.showTpsl = true; state.amountOn = false; renderOrder(); };
     $('btnSaveTpsl').onclick = () => { state.showTpsl = false; state.amountOn = true; saveCalc(); renderOrder(); };
     if ($('tpslSum')) $('tpslSum').onclick = () => { state.showTpsl = true; state.amountOn = false; renderOrder(); };
@@ -4004,7 +4031,7 @@
       });
     });
 
-    window.addEventListener('resize', () => { syncDesktopLayout(); sizeChart(); });
+    window.addEventListener('resize', () => { syncDesktopLayout(); sizeChart(); placeLevPill(levMax()); });
     if (DESK_MQ.addEventListener) DESK_MQ.addEventListener('change', syncDesktopLayout);
     else if (DESK_MQ.addListener) DESK_MQ.addListener(syncDesktopLayout);
     window.addEventListener('keydown', (ev) => {
